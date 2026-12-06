@@ -6,7 +6,8 @@ Ownership and concurrency: `shared_ptr`, `weak_ptr`, loading each key once. Abou
 | --- | --- | --- |
 | 1 | Load each key once and share it | 0–8 |
 | 2 | Free objects nobody uses any more | 8–15 |
-| 3 | Many threads call `get()` at once; still load each key once | 15–25 |
+| 3 | Many threads call `get()` at once: one lock, still load each key once | 15–22 |
+| Extra | Don't block other keys while loading | 22–30 |
 | Extra | An LRU; caching failures; a loader that calls `get()` on its own key | spare time |
 
 Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
@@ -131,18 +132,17 @@ Test to add (uses `loads` and `load` from the top of `main()`):
 
 ---
 
-## Step 3 — Many threads, load once (15–25 min)
+## Step 3 — Many threads, load once (15–22 min)
 
 **Send:**
 
-> Now many threads call `get()` at once. Two threads asking for the same missing key should cause one load, not two.
+> Now many threads call `get()` at once. Make it safe, and two threads asking for the same missing key should still cause one load, not two. Keep it simple.
 
-Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step 2 test still compiles):
+Test to add (uses `load` from the top of `main()`):
 
 ```cpp
 #include <atomic>
 #include <chrono>
-#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -164,33 +164,69 @@ Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step
   }
   assert(n == 1 && "get() should run the loader once for concurrent callers of a key");
   for (auto& g : got) {
-    assert(&*g == &*got[0] &&
-           "get() should hand every concurrent caller the same object");
+    assert(&*g == &*got[0] && "get() should hand every concurrent caller the same object");
   }
+}
+```
 
-  std::atomic<int> attempts{0};
-  auto failing = [&](const std::string&) -> std::string {
-    ++attempts;
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    throw std::runtime_error("disk error");
-  };
-  std::atomic<int> errors{0};
-  ts.clear();
-  for (int i = 0; i < 4; ++i) {
-    ts.emplace_back([&] {
-      try {
-        c.get("bad", failing);
-      } catch (const std::runtime_error&) {
-        ++errors;
-      }
-    });
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
+**If stuck** (smallest nudge first)
+1. Two threads run `get()` at the same moment: which data do they both touch?
+2. The map is shared: guard every access to it, hits included, with one mutex.
+3. A `std::mutex` member and a `std::lock_guard` at the top of `get()` and `entries()`; hold it through the load.
+
+**Watch for**
+- Locking only the miss path: a hit still reads the map while another thread inserts.
+  ```cpp
+  if (auto it = m_.find(k); it != m_.end()) {  // ✗ unlocked read races with inserts
+  ```
+- Unlocking before the load: two threads that miss the same key both load it.
+  ```cpp
+  lk.unlock();
+  auto p = std::make_shared<const V>(load(k));  // ✗ both missed: loads twice
+  ```
+- `entries()` is `const`, so it can't lock a plain member mutex.
+  ```cpp
+  std::mutex mu_;  // ✗ needs `mutable` for the const entries() to lock it
+  ```
+
+**Other solutions that are fine**
+- `std::scoped_lock` or `std::unique_lock` instead of `std::lock_guard`: same thing here.
+
+**Ask**
+- **What does holding the lock during the load cost?**<br>A slow load makes every caller wait, even for keys already cached. Fixing that is the next part.
+- **Why lock the hit path too?**<br>Reading an `unordered_map` while another thread inserts is a data race: an insert can rehash and move buckets.
+- **What happens if the loader calls `get()` itself?**<br>It locks a mutex it already holds: a deadlock (undefined behaviour for `std::mutex`).
+
+</details>
+
+---
+
+## Extra — Don't block other keys while one is loading
+
+**Send:**
+
+> A load can take seconds, and right now it makes every other caller wait, even for keys already cached. Do the load without holding the lock, still loading each key once. If a load throws, every caller waiting for it should get the error, and the next call should try again.
+
+Test to add (uses `load` from the top of `main()`):
+
+```cpp
+#include <stdexcept>
+
+{
+  loads = 0;
+  Cache c;
+  {
+    auto a = c.get("x", load);
+    auto b = c.get("x", load);
+    assert(&*a == &*b && loads == 1 &&
+           "get() should share one object while a caller still holds it");
   }
-  for (auto& t : ts) {
-    t.join();
-  }
-  assert(errors == 4 && "get() should rethrow the loader's error to every waiting caller");
-  assert(*c.get("bad", load) == "data:bad" &&
-         "get() should retry the load after a failed attempt");
+  auto again = c.get("x", load);  // everyone let go: loaded again
+  assert(loads == 2 && *again == "data:x" && c.entries() == 1 &&
+         "get() should reload once every holder has released the object");
 }
 ```
 
@@ -203,7 +239,7 @@ Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step
 3. Put a `shared_future` in a second map; the loader fulfils its `promise`, waiters copy the future, unlock and `get()` it.
 
 **Watch for**
-- Holding the lock across the load: correct, but a slow load blocks every key, cached ones included.
+- Keeping step 3's lock across the load: the test above fails, because the cached key waits for the slow load.
   ```cpp
   std::lock_guard lk(m_);
   Ptr v = std::make_shared<const V>(load(k));  // ✗ slow load blocks every other key
@@ -228,7 +264,7 @@ Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step
 - Sharding into N maps, each with its own lock: less contention, but still needs one of the above to load once.
 
 **Ask**
-- *Why not hold the lock while loading? It's much simpler.* The load is the slow part; holding the lock makes every thread wait, even for cached keys.
+- **Why not hold the lock while loading? It's much simpler.**<br>The load is the slow part; holding the lock makes every thread wait, even for cached keys.
 - **What if the load throws?**<br>Set the exception on the promise so every waiter rethrows it, and remove the marker so the next call retries instead of waiting on a failed load forever.
 
 </details>
@@ -267,8 +303,9 @@ Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step
 
 ## Solution
 
-[`solution.cpp`](solution.cpp): one class per step (`CacheA`, `CacheB`, `ConcurrentCache`), templated on key and value, all tested in its `main()`.
+[`solution.cpp`](solution.cpp): one class per step (`CacheA`, `CacheB`, `LockedCache`) plus the extra (`ConcurrentCache`), templated on key and value, all tested in its `main()`.
 
 - **Step 1:** a map of `shared_ptr<const V>`; nothing is ever freed.
 - **Step 2:** a map of `weak_ptr<const V>`; `lock()` on a hit, erase and reload if expired.
-- **Step 3:** a `shared_future` "loading" marker; load outside the lock; on a throw, erase the marker and `set_exception`.
+- **Step 3:** one `std::mutex` held for all of `get()`, load included; `mutable` so `entries()` can lock it.
+- **Extra:** a `shared_future` "loading" marker; load outside the lock; on a throw, erase the marker and `set_exception`.

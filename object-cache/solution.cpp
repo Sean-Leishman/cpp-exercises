@@ -52,7 +52,35 @@ class CacheB {
   std::unordered_map<K, std::weak_ptr<const V>> m_;
 };
 
-// ---- Extension: many threads; a missing key is loaded only once ---------------
+// ---- Stage C: many threads, simplest: one lock around all of get() ------------
+// Correct and loads each key once, but a slow load makes every other caller wait.
+template <class K, class V>
+class LockedCache {
+ public:
+  std::shared_ptr<const V> get(const K& k, const std::function<V(const K&)>& load) {
+    std::lock_guard lk(mu_);
+    if (auto it = m_.find(k); it != m_.end()) {
+      if (auto p = it->second.lock()) {
+        return p;
+      }
+      m_.erase(it);
+    }
+    auto p = std::make_shared<const V>(load(k));
+    m_.emplace(k, p);
+    return p;
+  }
+  size_t entries() const {
+    std::lock_guard lk(mu_);
+    return m_.size();
+  }
+
+ private:
+  // mutable: the const entries() must lock it
+  mutable std::mutex mu_;
+  std::unordered_map<K, std::weak_ptr<const V>> m_;
+};
+
+// ---- Extra: don't block other keys while one is loading -------------------------
 // The first thread to miss puts a "loading" marker (a shared_future) in the map and
 // loads WITHOUT holding the lock. Threads that miss the same key wait on that future.
 template <class K, class V>
@@ -135,7 +163,7 @@ int main() {
 
   // ---- Step 3: many threads, load once ----
   {
-    using Cache = ConcurrentCache<std::string, std::string>;  // your Cache
+    using Cache = LockedCache<std::string, std::string>;  // your Cache
     Cache c;
     std::atomic<int> n{0};
     auto slow = [&](const std::string& k) {
@@ -155,7 +183,28 @@ int main() {
     for (auto& g : got) {
       assert(&*g == &*got[0] && "get() should hand every concurrent caller the same object");
     }
+  }
 
+  // ---- Extra: don't block other keys while one is loading ----
+  {
+    using Cache = ConcurrentCache<std::string, std::string>;  // your Cache
+    Cache c;
+    auto y = c.get("y", load);
+    auto very_slow = [&](const std::string& k) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+      return "data:" + k;
+    };
+    std::thread loader([&] { c.get("x", very_slow); });
+    // give the slow load time to start
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    auto start = std::chrono::steady_clock::now();
+    auto again = c.get("y", load);
+    auto waited = std::chrono::steady_clock::now() - start;
+    loader.join();
+    assert(&*again == &*y && waited < std::chrono::milliseconds(150) &&
+           "get() of a cached key should not wait for another key's load");
+
+    std::vector<std::thread> ts;
     std::atomic<int> attempts{0};
     auto failing = [&](const std::string&) -> std::string {
       ++attempts;

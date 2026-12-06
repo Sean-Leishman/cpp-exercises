@@ -1,0 +1,166 @@
+// String interner, one class per stage.
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <shared_mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+using Id = uint32_t;
+
+// ---- Stage A: works, but allocates on every lookup and stores each name twice ----
+class InternerA {
+ public:
+  Id intern(std::string_view s) {
+    auto [it, inserted] = ids_.try_emplace(std::string(s), static_cast<Id>(names_.size()));
+    if (inserted) names_.push_back(it->first);
+    return it->second;
+  }
+  std::string_view name(Id id) const { return names_.at(id); }
+ private:
+  std::unordered_map<std::string, Id> ids_;
+  std::vector<std::string> names_;
+};
+
+// ---- Stage B trap (a common first attempt) ----------------
+// Keys are views into names_. When the vector grows it moves its strings, and a
+// short string keeps its characters inside the std::string object (small-string
+// optimisation), so the views now point at freed memory.
+class InternerBroken {
+ public:
+  Id intern(std::string_view s) {
+    if (auto it = ids_.find(s); it != ids_.end()) return it->second;
+    names_.emplace_back(s);
+    ids_.emplace(names_.back(), static_cast<Id>(names_.size() - 1));
+    return static_cast<Id>(names_.size() - 1);
+  }
+ private:
+  std::vector<std::string> names_;
+  std::unordered_map<std::string_view, Id> ids_;
+};
+
+// ---- Stage B fix: stable storage, no allocation on a hit ----------------------
+class InternerB {
+ public:
+  Id intern(std::string_view s) {
+    if (auto it = ids_.find(s); it != ids_.end()) return it->second;  // hit: no allocation
+    const std::string& stored = names_.emplace_back(s);  // deque never moves existing elements
+    Id id = static_cast<Id>(names_.size() - 1);
+    ids_.emplace(stored, id);
+    return id;
+  }
+  std::string_view name(Id id) const { return names_.at(id); }
+ private:
+  std::deque<std::string> names_;
+  std::unordered_map<std::string_view, Id> ids_;  // views into names_
+};
+
+// ---- Stage C: one arena of characters instead of one allocation per name ------
+class InternerC {
+ public:
+  Id intern(std::string_view s) {
+    if (auto it = ids_.find(s); it != ids_.end()) return it->second;
+    std::string_view stored = store(s);
+    Id id = static_cast<Id>(names_.size());
+    names_.push_back(stored);
+    ids_.emplace(stored, id);
+    return id;
+  }
+  // Valid for as long as the interner lives: blocks are never freed or moved.
+  std::string_view name(Id id) const { return names_.at(id); }
+ private:
+  static constexpr size_t kBlock = 64 * 1024;
+  std::string_view store(std::string_view s) {
+    if (s.size() > kBlock / 4) {  // big strings get their own allocation
+      big_.push_back(std::make_unique<char[]>(s.size()));
+      std::memcpy(big_.back().get(), s.data(), s.size());
+      return {big_.back().get(), s.size()};
+    }
+    if (blocks_.empty() || used_ + s.size() > kBlock) {
+      blocks_.push_back(std::make_unique<char[]>(kBlock));
+      used_ = 0;
+    }
+    char* p = blocks_.back().get() + used_;
+    std::memcpy(p, s.data(), s.size());
+    used_ += s.size();
+    return {p, s.size()};
+  }
+  std::vector<std::unique_ptr<char[]>> blocks_, big_;
+  size_t used_ = 0;
+  std::vector<std::string_view> names_;  // the vector may move its views; the characters stay put
+  std::unordered_map<std::string_view, Id> ids_;
+};
+
+// ---- Extension: many threads, mostly hits ------------------------------------
+class InternerConcurrent {
+ public:
+  Id intern(std::string_view s) {
+    {
+      std::shared_lock lk(m_);  // many readers at once
+      if (auto it = ids_.find(s); it != ids_.end()) return it->second;
+    }
+    std::unique_lock lk(m_);
+    // Check again: another thread may have added it between the two locks.
+    if (auto it = ids_.find(s); it != ids_.end()) return it->second;
+    const std::string& stored = names_.emplace_back(s);
+    Id id = static_cast<Id>(names_.size() - 1);
+    ids_.emplace(stored, id);
+    return id;
+  }
+  std::string_view name(Id id) const {
+    std::shared_lock lk(m_);
+    return names_.at(id);  // safe to use after unlocking: deque elements never move
+  }
+ private:
+  mutable std::shared_mutex m_;
+  std::deque<std::string> names_;
+  std::unordered_map<std::string_view, Id> ids_;
+};
+
+template <class I>
+void BasicTest() {
+  I in;
+  Id a = in.intern("apple"), b = in.intern("banana");
+  std::string s = "apple";
+  assert(in.intern(s) == a && a != b);
+  for (int i = 0; i < 5000; ++i) in.intern("k" + std::to_string(i));  // force growth
+  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42"));
+}
+
+int main(int argc, char**) {
+  if (argc > 1) {  // ./interner trap: run the broken version (AddressSanitizer reports it)
+    InternerBroken bad;
+    for (int i = 0; i < 100; ++i) bad.intern("k" + std::to_string(i));
+    return 0;
+  }
+  BasicTest<InternerA>();
+  BasicTest<InternerB>();
+  BasicTest<InternerC>();
+  BasicTest<InternerConcurrent>();
+  {
+    InternerC c;
+    std::string big(40000, 'x');
+    Id id = c.intern(big);
+    for (int i = 0; i < 20000; ++i) c.intern("w" + std::to_string(i));
+    assert(c.name(id) == big && c.intern(big) == id);
+  }
+  {
+    InternerConcurrent in;
+    std::vector<std::thread> ts;
+    std::vector<std::vector<Id>> got(4);
+    for (int t = 0; t < 4; ++t)
+      ts.emplace_back([&, t] {
+        for (int i = 0; i < 2000; ++i) got[t].push_back(in.intern("s" + std::to_string(i % 500)));
+      });
+    for (auto& th : ts) th.join();
+    for (int t = 1; t < 4; ++t) assert(got[t] == got[0]);  // every thread saw the same ids
+    assert(in.name(got[0][7]) == "s7");
+  }
+  return 0;
+}

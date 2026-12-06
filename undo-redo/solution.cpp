@@ -1,0 +1,144 @@
+// Text editor with undo and redo, one class per stage.
+#include <cassert>
+#include <deque>
+#include <memory>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+// ---- Stage A: undo/redo with two stacks of edits -------------------------------
+// Each edit records enough to apply it and to reverse it.
+class EditorA {
+ public:
+  void insert(size_t pos, const std::string& s) { apply({true, pos, s}); push_undo({true, pos, s}); }
+  void erase(size_t pos, size_t len) {
+    Edit e{false, pos, text_.substr(pos, len)};  // remember the erased text, to put it back
+    apply(e);
+    push_undo(e);
+  }
+  bool undo() {
+    if (undo_.empty()) return false;
+    Edit e = undo_.back();
+    undo_.pop_back();
+    apply(inverse(e));
+    redo_.push_back(e);
+    return true;
+  }
+  bool redo() {
+    if (redo_.empty()) return false;
+    Edit e = redo_.back();
+    redo_.pop_back();
+    apply(e);
+    undo_.push_back(e);
+    return true;
+  }
+  const std::string& text() const { return text_; }
+ private:
+  struct Edit { bool is_insert; size_t pos; std::string s; };
+  static Edit inverse(const Edit& e) { return {!e.is_insert, e.pos, e.s}; }
+  void apply(const Edit& e) {
+    if (e.is_insert) text_.insert(e.pos, e.s);
+    else text_.erase(e.pos, e.s.size());
+  }
+  void push_undo(Edit e) {
+    undo_.push_back(std::move(e));
+    redo_.clear();  // a new edit makes the old redo history meaningless
+  }
+  std::string text_;
+  std::vector<Edit> undo_, redo_;
+};
+
+// ---- Stage B + C: merge typing into one step; variant edits; capped history ----
+struct Insert { size_t pos; std::string s; };
+struct Erase { size_t pos; std::string s; };  // s = the text that was removed
+using Edit = std::variant<Insert, Erase>;
+
+class Editor {
+ public:
+  explicit Editor(size_t max_history = 1000) : max_(max_history) {}
+  void insert(size_t pos, const std::string& s) {
+    text_.insert(pos, s);
+    // Stage B: typing right after the previous insert extends it, so one undo removes the word.
+    if (!undo_.empty() && merge_open_) {
+      if (auto* last = std::get_if<Insert>(&undo_.back()); last && last->pos + last->s.size() == pos && s != " ") {
+        last->s += s;
+        redo_.clear();
+        return;
+      }
+    }
+    record(Insert{pos, s});
+    merge_open_ = (s != " ");  // a space ends the word: the next letter starts a new undo step
+  }
+  void erase(size_t pos, size_t len) {
+    std::string removed = text_.substr(pos, len);
+    text_.erase(pos, len);
+    record(Erase{pos, std::move(removed)});
+    merge_open_ = false;
+  }
+  bool undo() { return step(undo_, redo_, /*reverse=*/true); }
+  bool redo() { return step(redo_, undo_, /*reverse=*/false); }
+  const std::string& text() const { return text_; }
+  size_t history() const { return undo_.size(); }
+ private:
+  void record(Edit e) {
+    undo_.push_back(std::move(e));
+    if (undo_.size() > max_) undo_.pop_front();  // Stage C: cap memory by dropping the oldest step
+    redo_.clear();
+  }
+  bool step(std::deque<Edit>& from, std::deque<Edit>& to, bool reverse) {
+    if (from.empty()) return false;
+    Edit e = std::move(from.back());
+    from.pop_back();
+    std::visit([&](const auto& op) {
+      using T = std::decay_t<decltype(op)>;
+      bool insert_now = std::is_same_v<T, Insert> != reverse;  // undoing an insert erases, and so on
+      if (insert_now) text_.insert(op.pos, op.s);
+      else text_.erase(op.pos, op.s.size());
+    }, e);
+    to.push_back(std::move(e));
+    merge_open_ = false;
+    return true;
+  }
+  std::string text_;
+  std::deque<Edit> undo_, redo_;
+  size_t max_;
+  bool merge_open_ = false;
+};
+
+int main() {
+  {
+    EditorA ed;
+    ed.insert(0, "hello");
+    ed.insert(5, " world");
+    ed.erase(0, 1);
+    assert(ed.text() == "ello world");
+    assert(ed.undo() && ed.text() == "hello world");
+    assert(ed.undo() && ed.text() == "hello");
+    assert(ed.redo() && ed.text() == "hello world");
+    ed.insert(0, ">");                      // a new edit clears redo
+    assert(!ed.redo() && ed.text() == ">hello world");
+    while (ed.undo()) {}
+    assert(ed.text().empty() && !ed.undo());
+  }
+  {
+    Editor ed;
+    for (char c : std::string("hello")) ed.insert(ed.text().size(), std::string(1, c));  // typing
+    ed.insert(ed.text().size(), " ");
+    for (char c : std::string("you")) ed.insert(ed.text().size(), std::string(1, c));
+    assert(ed.text() == "hello you" && ed.history() == 3);  // "hello", " ", "you"
+    assert(ed.undo() && ed.text() == "hello ");
+    assert(ed.undo() && ed.undo() && ed.text().empty());
+    assert(ed.redo() && ed.text() == "hello");
+    ed.erase(0, 1);
+    assert(ed.text() == "ello" && !ed.redo());
+    assert(ed.undo() && ed.text() == "hello");
+  }
+  {
+    Editor ed(2);  // history capped at 2 steps
+    ed.insert(0, "a"); ed.insert(0, "b"); ed.insert(0, "c");  // each at the front: no merging
+    assert(ed.text() == "cba" && ed.history() == 2);
+    assert(ed.undo() && ed.undo() && !ed.undo() && ed.text() == "a");  // the oldest step was dropped
+  }
+  return 0;
+}

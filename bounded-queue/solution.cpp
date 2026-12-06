@@ -1,0 +1,182 @@
+// Bounded blocking queue with close(), one class per stage.
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <utility>
+#include <vector>
+
+// ---- Stage A: unbounded queue, pop blocks until there's an item --------------
+template <class T>
+class QueueA {
+ public:
+  void push(T v) {
+    {
+      std::lock_guard lk(m_);
+      q_.push_back(std::move(v));
+    }
+    not_empty_.notify_one();
+  }
+  T pop() {
+    std::unique_lock lk(m_);
+    not_empty_.wait(lk, [this] { return !q_.empty(); });  // predicate: spurious wake-ups, missed notify
+    T v = std::move(q_.front());
+    q_.pop_front();
+    return v;
+  }
+ private:
+  std::mutex m_;
+  std::condition_variable not_empty_;
+  std::deque<T> q_;
+};
+
+// ---- Stage B: bounded, push waits while full ----------------------------------
+template <class T>
+class QueueB {
+ public:
+  explicit QueueB(size_t cap) : cap_(cap) {}
+  void push(T v) {
+    {
+      std::unique_lock lk(m_);
+      not_full_.wait(lk, [this] { return q_.size() < cap_; });
+      q_.push_back(std::move(v));
+    }
+    not_empty_.notify_one();
+  }
+  T pop() {
+    T v;
+    {
+      std::unique_lock lk(m_);
+      not_empty_.wait(lk, [this] { return !q_.empty(); });
+      v = std::move(q_.front());
+      q_.pop_front();
+    }
+    not_full_.notify_one();  // a slot is free: wake one waiting producer
+    return v;
+  }
+ private:
+  std::mutex m_;
+  std::condition_variable not_full_, not_empty_;  // two conditions, so we wake the right side
+  std::deque<T> q_;
+  const size_t cap_;
+};
+
+// ---- Stage C: close() --------------------------------------------------------
+// After close(): push() returns false; pop() still drains what's queued, then
+// returns nullopt. Every waiting thread wakes up.
+template <class T>
+class BoundedQueue {
+ public:
+  explicit BoundedQueue(size_t cap) : cap_(cap) {}
+  bool push(T v) {
+    {
+      std::unique_lock lk(m_);
+      not_full_.wait(lk, [this] { return closed_ || q_.size() < cap_; });
+      if (closed_) return false;  // closed while we waited, or before
+      q_.push_back(std::move(v));
+    }
+    not_empty_.notify_one();
+    return true;
+  }
+  std::optional<T> pop() {
+    std::optional<T> v;
+    {
+      std::unique_lock lk(m_);
+      not_empty_.wait(lk, [this] { return closed_ || !q_.empty(); });
+      if (q_.empty()) return std::nullopt;  // closed and drained: tell the consumer to stop
+      v = std::move(q_.front());
+      q_.pop_front();
+    }
+    not_full_.notify_one();
+    return v;
+  }
+  void close() {
+    {
+      std::lock_guard lk(m_);
+      closed_ = true;
+    }
+    not_full_.notify_all();  // every blocked producer must see closed_
+    not_empty_.notify_all();  // every blocked consumer too
+  }
+  // ---- Extension: give up after a timeout -------------------------------------
+  // Returns nullopt on timeout or when closed and empty; `closed` says which.
+  std::optional<T> pop_for(std::chrono::milliseconds d, bool* closed = nullptr) {
+    std::optional<T> v;
+    {
+      std::unique_lock lk(m_);
+      bool ready = not_empty_.wait_for(lk, d, [this] { return closed_ || !q_.empty(); });
+      if (closed) *closed = closed_ && q_.empty();
+      if (!ready || q_.empty()) return std::nullopt;
+      v = std::move(q_.front());
+      q_.pop_front();
+    }
+    not_full_.notify_one();
+    return v;
+  }
+ private:
+  std::mutex m_;
+  std::condition_variable not_full_, not_empty_;
+  std::deque<T> q_;
+  const size_t cap_;
+  bool closed_ = false;
+};
+
+int main() {
+  {
+    QueueA<int> q;
+    std::thread c([&] { assert(q.pop() == 1 && q.pop() == 2); });
+    q.push(1);
+    q.push(2);
+    c.join();
+  }
+  {
+    QueueB<int> q(2);
+    std::atomic<int> pushed{0};
+    std::thread p([&] { for (int i = 0; i < 5; ++i) { q.push(i); ++pushed; } });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    assert(pushed == 2);  // producer is blocked: queue full at capacity 2
+    for (int i = 0; i < 5; ++i) assert(q.pop() == i);  // FIFO
+    p.join();
+  }
+  {
+    // 4 producers x 1000 items, 3 consumers; close after producers finish.
+    BoundedQueue<int> q(8);
+    std::atomic<long> sum{0}, count{0};
+    std::vector<std::thread> prod, cons;
+    for (int c = 0; c < 3; ++c)
+      cons.emplace_back([&] { while (auto v = q.pop()) { sum += *v; ++count; } });
+    for (int p = 0; p < 4; ++p)
+      prod.emplace_back([&] { for (int i = 1; i <= 1000; ++i) assert(q.push(i)); });
+    for (auto& t : prod) t.join();
+    q.close();
+    for (auto& t : cons) t.join();  // consumers drained everything, then got nullopt
+    assert(count == 4000 && sum == 4L * 500500);
+    assert(!q.push(1));  // closed
+  }
+  {
+    // close() wakes a producer blocked on a full queue, and consumers blocked on empty.
+    BoundedQueue<int> full(1);
+    assert(full.push(1));
+    std::thread blocked([&] { assert(!full.push(2)); });  // waits: full
+    BoundedQueue<int> empty(1);
+    std::thread waiting([&] { assert(!empty.pop()); });   // waits: empty
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    full.close();
+    empty.close();
+    blocked.join();
+    waiting.join();
+    assert(full.pop() == 1 && !full.pop());  // the item queued before close is still delivered
+  }
+  {
+    BoundedQueue<int> q(1);
+    bool closed = true;
+    assert(!q.pop_for(std::chrono::milliseconds(20), &closed) && !closed);  // timed out
+    q.close();
+    assert(!q.pop_for(std::chrono::milliseconds(20), &closed) && closed);   // closed
+  }
+  return 0;
+}

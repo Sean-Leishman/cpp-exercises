@@ -108,15 +108,19 @@ class ShardedLimiter {
 };
 
 int main() {
-  {
-    TokenBucket b(10, 3);  // 10 per second, bursts of 3
-    assert(b.allow(0) && b.allow(0) && b.allow(0) && !b.allow(0) &&
-           "allow() should permit a burst of 3, then refuse");
-    assert(!b.allow(50) && "allow() should refuse while only half a token has refilled");
-    assert(b.allow(100) && "allow() should permit again once a token refills after 100 ms");
-    assert(b.allow(1000) && b.allow(1000) && b.allow(1000) && !b.allow(1000) &&
-           "allow() should cap refilled tokens at the burst size of 3");
-  }
+  // ---- Step 1: one limiter ----
+  using RateLimiter = TokenBucket;  // your RateLimiter
+  // 10 per second, bursts of 3
+  RateLimiter r(10, 3);
+  assert(r.allow(0) && r.allow(0) && r.allow(0) &&
+         "allow() should permit a burst of 3 requests at once");
+  assert(!r.allow(0) && "allow() should refuse once the burst is used up");
+  assert(!r.allow(50) && "allow() should refuse while only half a request has refilled");
+  assert(r.allow(100) && "allow() should permit again once a request refills after 100 ms");
+  assert(r.allow(1000) && r.allow(1000) && r.allow(1000) && !r.allow(1000) &&
+         "allow() should cap refilled requests at the burst size of 3");
+
+  // ---- Step 2: one bucket per client ----
   {
     PerClientLimiter l(1, 1);
     assert(l.allow("a", 0) && !l.allow("a", 0) && l.allow("b", 0) &&
@@ -129,12 +133,16 @@ int main() {
     assert(l.allow("a", 1000) &&
            "allow() should treat an evicted client as new with a full bucket");
   }
+
+  // ---- Step 3: exact sliding window ----
   {
     SlidingWindow w(2, 1000);
     assert(w.allow(0) && w.allow(10) && !w.allow(999) &&
            "allow() should refuse a third request inside the 1000 ms window");
     assert(w.allow(1000) && "allow() should permit once the oldest request leaves the window");
   }
+
+  // ---- Extra: many threads ----
   {
     ShardedLimiter l(1000, 100);
     std::vector<std::thread> ts;
@@ -153,10 +161,9 @@ int main() {
     for (int a : allowed) {
       total += a;
     }
+    // "shared" gives 100 in total; each thread's own client gives 100.
     assert(total == 100 + 4 * 100 &&
-           "allow() should grant each key exactly its limit across threads");  // "shared" gave 100
-                                                                               // in total; each own
-                                                                               // client gave 100
+           "allow() should grant each key exactly its limit across threads");
   }
   return 0;
 }

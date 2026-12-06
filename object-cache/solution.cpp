@@ -91,28 +91,36 @@ class ConcurrentCache {
       throw;
     }
   }
+  size_t entries() const {
+    std::lock_guard lk(m_);
+    return ready_.size();
+  }
 
  private:
-  std::mutex m_;
+  mutable std::mutex m_;
   std::unordered_map<K, std::weak_ptr<const V>> ready_;
   std::unordered_map<K, std::shared_future<Ptr>> loading_;
 };
 
 int main() {
+  // ---- Step 1: load once ----
+  using Cache = CacheA<std::string, std::string>;  // your Cache
   int loads = 0;
   auto load = [&](const std::string& k) {
     ++loads;
     return "data:" + k;
   };
+  Cache c;
+  auto a = c.get("x", load);
+  auto b = c.get("x", load);
+  assert(*a == "data:x" && a == b && loads == 1 &&
+         "get() should return the same object for a key and load it once");
+
+  // ---- Step 2: free what nobody uses ----
   {
-    CacheA<std::string, std::string> c;
-    auto a = c.get("x", load), b = c.get("x", load);
-    assert(a == b && loads == 1 &&
-           "get() should return the same object for a key and load it once");
-  }
-  loads = 0;
-  {
-    CacheB<std::string, std::string> c;
+    using Cache = CacheB<std::string, std::string>;  // your Cache
+    loads = 0;
+    Cache c;
     {
       auto a = c.get("x", load);
       auto b = c.get("x", load);
@@ -123,8 +131,11 @@ int main() {
     assert(loads == 2 && *again == "data:x" && c.entries() == 1 &&
            "get() should reload once every holder has released the object");
   }
+
+  // ---- Step 3: many threads, load once ----
   {
-    ConcurrentCache<std::string, std::string> c;
+    using Cache = ConcurrentCache<std::string, std::string>;  // your Cache
+    Cache c;
     std::atomic<int> n{0};
     auto slow = [&](const std::string& k) {
       ++n;

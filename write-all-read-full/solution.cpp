@@ -132,57 +132,74 @@ std::error_code WriteFileAtomically(const std::string& dir, const std::string& n
 }
 
 int main() {
-  // A/B: a fake write that writes at most 3 bytes and is interrupted every other call
-  std::string sink;
-  int call = 0;
-  WriteFn flaky = [&](int, const void* p, size_t n) -> ssize_t {
-    if (++call % 2 == 0) {
-      errno = EINTR;
+  // ---- Step 1: write every byte despite short writes ----
+  {
+    std::string sink;
+    // a fake write that writes at most 3 bytes per call
+    WriteFn slow = [&](int, const void* p, size_t n) -> ssize_t {
+      size_t k = n < 3 ? n : 3;
+      sink.append(static_cast<const char*>(p), k);
+      return static_cast<ssize_t>(k);
+    };
+    assert(!WriteAll(-1, "hello, durable world", slow) &&
+           "WriteAll() should succeed despite short writes");
+    assert(sink == "hello, durable world" &&
+           "WriteAll() should write every byte despite short writes");
+  }
+  // ---- Step 2: retry interruptions, report errors; ReadFull ----
+  {  // a fake write that writes at most 3 bytes and is interrupted every other call
+    std::string sink;
+    int call = 0;
+    WriteFn flaky = [&](int, const void* p, size_t n) -> ssize_t {
+      if (++call % 2 == 0) {
+        errno = EINTR;
+        return -1;
+      }
+      size_t k = std::min<size_t>(n, 3);
+      sink.append(static_cast<const char*>(p), k);
+      return static_cast<ssize_t>(k);
+    };
+    assert(!WriteAll(-1, "hello, durable world", flaky) && sink == "hello, durable world" &&
+           "WriteAll() should write every byte despite short writes and EINTR");
+    WriteFn broken = [](int, const void*, size_t) -> ssize_t {
+      errno = ENOSPC;
       return -1;
-    }
-    size_t k = std::min<size_t>(n, 3);
-    sink.append(static_cast<const char*>(p), k);
-    return static_cast<ssize_t>(k);
-  };
-  assert(!WriteAll(-1, "hello, durable world", flaky) && sink == "hello, durable world" &&
-         "WriteAll() should write every byte despite short writes and EINTR");
-  WriteFn broken = [](int, const void*, size_t) -> ssize_t {
-    errno = ENOSPC;
-    return -1;
-  };
-  assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device &&
-         "WriteAll() should report a failed write's errno");
-
-  std::string src = "0123456789";
-  size_t pos = 0;
-  ReadFn trickle = [&](int, void* p, size_t n) -> ssize_t {  // returns 4 bytes at a time
-    size_t k = std::min({n, size_t(4), src.size() - pos});
-    std::memcpy(p, src.data() + pos, k);
-    pos += k;
-    return static_cast<ssize_t>(k);
-  };
-  std::string got;
-  assert(!ReadFull(-1, got, 8, trickle) && got == "01234567" &&
-         "ReadFull() should keep reading until n bytes arrive");
-  assert(!ReadFull(-1, got, 8, trickle) && got == "89" &&
-         "ReadFull() should return a short read at end of file, not an error");
-
-  // C: real files
-  char dir_template[] = "/tmp/writeall_test_XXXXXX";
-  std::string dir = ::mkdtemp(dir_template);
-  assert(!WriteFileAtomically(dir, "config", "v1") &&
-         "WriteFileAtomically() should create a new file");
-  assert(!WriteFileAtomically(dir, "config", "version two") &&
-         "WriteFileAtomically() should replace an existing file");
-  std::error_code ec;
-  File f = File::Open(dir + "/config", O_RDONLY, ec);
-  assert(!ec && f && "File::Open() should open the written file");
-  assert(!ReadFull(f.fd(), got, 100) && got == "version two" &&
-         "ReadFull() should read back the replaced contents");
-  File moved = std::move(f);
-  assert(!f && moved && !moved.Close() && !moved &&
-         "moving a File should transfer the fd, and Close() should release it");
-  ::unlink((dir + "/config").c_str());
-  ::rmdir(dir.c_str());
+    };
+    assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device &&
+           "WriteAll() should report a failed write's errno");
+    std::string src = "0123456789";
+    size_t pos = 0;
+    ReadFn trickle = [&](int, void* p, size_t n) -> ssize_t {  // returns 4 bytes at a time
+      size_t k = std::min({n, size_t(4), src.size() - pos});
+      std::memcpy(p, src.data() + pos, k);
+      pos += k;
+      return static_cast<ssize_t>(k);
+    };
+    std::string got;
+    assert(!ReadFull(-1, got, 8, trickle) && got == "01234567" &&
+           "ReadFull() should keep reading until n bytes arrive");
+    assert(!ReadFull(-1, got, 8, trickle) && got == "89" &&
+           "ReadFull() should return a short read at end of file, not an error");
+  }
+  // ---- Step 3: an RAII file; replace a file durably ----
+  {  // real files
+    char dir_template[] = "/tmp/writeall_test_XXXXXX";
+    std::string dir = ::mkdtemp(dir_template);
+    assert(!WriteFileAtomically(dir, "config", "v1") &&
+           "WriteFileAtomically() should create a new file");
+    assert(!WriteFileAtomically(dir, "config", "version two") &&
+           "WriteFileAtomically() should replace an existing file");
+    std::error_code ec;
+    File f = File::Open(dir + "/config", O_RDONLY, ec);
+    assert(!ec && f && "File::Open() should open the written file");
+    std::string got;
+    assert(!ReadFull(f.fd(), got, 100) && got == "version two" &&
+           "ReadFull() should read back the replaced contents");
+    File moved = std::move(f);
+    assert(!f && moved && !moved.Close() && !moved &&
+           "moving a File should transfer the fd, and Close() should release it");
+    ::unlink((dir + "/config").c_str());
+    ::rmdir(dir.c_str());
+  }
   return 0;
 }

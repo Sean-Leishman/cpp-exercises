@@ -149,6 +149,7 @@ class InternerConcurrent {
   std::unordered_map<std::string_view, Id> ids_;
 };
 
+// The step 2 test, as a template so `./a.out trap` can run it on InternerBroken.
 template <class I>
 void BasicTest() {
   I in;
@@ -164,21 +165,54 @@ void BasicTest() {
     assert(in.intern("k" + std::to_string(i)) == ids[i] &&
            "intern() should find every string again after growth");
   }
-  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42") &&
+  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k4") == in.intern("k4") &&
          "name() and intern() should stay stable after growth");
 }
 
 int main(int argc, char**) {
-  if (argc > 1) {  // ./a.out trap: the broken version crashes the same test in a normal build
+  if (argc > 1) {  // ./a.out trap: the broken version crashes the step 2 test in a normal build
     BasicTest<InternerBroken>();
     return 0;
   }
-  BasicTest<InternerA>();
-  BasicTest<InternerB>();
-  BasicTest<InternerC>();
-  BasicTest<InternerConcurrent>();
+
+  // ---- Step 1: intern and name ----
   {
-    InternerC c;
+    using Interner = InternerA;  // your Interner
+    Interner in;
+    auto a = in.intern("AAPL"), m = in.intern("MSFT");
+    assert(a != m && in.intern("AAPL") == a &&
+           "intern() should give distinct ids and the same id for a repeat");
+    for (int i = 0; i < 1000; ++i) {
+      in.intern("S" + std::to_string(i));
+    }
+    assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" &&
+           "name() should still return the original strings after growth");
+  }
+
+  // ---- Step 2: no second copy, no allocation on a hit ----
+  {
+    using Interner = InternerB;  // your Interner
+    Interner in;
+    auto a = in.intern("apple"), b = in.intern("banana");
+    std::string s = "apple";
+    assert(in.intern(s) == a && a != b &&
+           "intern() should give distinct ids and the same id for a repeat");
+    std::vector<decltype(a)> ids;
+    for (int i = 0; i < 5000; ++i) {
+      ids.push_back(in.intern("k" + std::to_string(i)));  // force growth
+    }
+    for (int i = 0; i < 5000; ++i) {
+      assert(in.intern("k" + std::to_string(i)) == ids[i] &&
+             "intern() should find every string again after growth");
+    }
+    assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k4") == in.intern("k4") &&
+           "name() and intern() should stay stable after growth");
+  }
+
+  // ---- Step 3: one arena of characters ----
+  {
+    using Interner = InternerC;  // your Interner
+    Interner c;
     std::string big(40000, 'x');
     auto id = c.intern(big);
     for (int i = 0; i < 20000; ++i) {
@@ -187,8 +221,11 @@ int main(int argc, char**) {
     assert(c.name(id) == big && c.intern(big) == id &&
            "name() should still return a large string after many interns");
   }
+
+  // ---- Extra: many threads, mostly lookups ----
   {
-    InternerConcurrent in;
+    using Interner = InternerConcurrent;  // your Interner
+    Interner in;
     std::vector<std::thread> ts;
     std::vector<std::vector<decltype(in.intern(""))>> got(4);
     for (int t = 0; t < 4; ++t) {

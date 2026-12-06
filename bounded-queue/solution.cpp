@@ -138,83 +138,111 @@ class BoundedQueue {
 };
 
 int main() {
+  // ---- Step 1: push, and pop waits ----
   {
-    QueueA<int> q;
-    std::thread c([&] {
+    using Queue = QueueA<int>;  // your Queue
+    Queue q;
+    std::thread consumer([&] {
       assert(q.pop() == 1 && q.pop() == 2 &&
              "pop() should wait for and return items in push order");
     });
+    std::this_thread::sleep_for(
+        std::chrono::milliseconds(50));  // consumer is now waiting on an empty queue
     q.push(1);
     q.push(2);
-    c.join();
+    consumer.join();
   }
+  // ---- Step 2: a capacity ----
   {
-    QueueB<int> q(2);
-    std::atomic<int> pushed{0};
-    std::thread p([&] {
+    using Queue = QueueB<int>;  // your Queue
+    {
+      // the step 1 test, with a capacity
+      Queue q(2);
+      std::thread consumer([&] {
+        assert(q.pop() == 1 && q.pop() == 2 &&
+               "pop() should wait for and return items in push order");
+      });
+      std::this_thread::sleep_for(
+          std::chrono::milliseconds(50));  // consumer is now waiting on an empty queue
+      q.push(1);
+      q.push(2);
+      consumer.join();
+    }
+    {
+      Queue q(2);
+      std::atomic<int> pushed{0};
+      std::thread p([&] {
+        for (int i = 0; i < 5; ++i) {
+          q.push(i);
+          ++pushed;
+        }
+      });
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      assert(pushed == 2 && "push() should block once the queue holds 2 items");
       for (int i = 0; i < 5; ++i) {
-        q.push(i);
-        ++pushed;
+        assert(q.pop() == i && "pop() should return items in FIFO order");
       }
-    });
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    assert(pushed == 2 && "push() should block once the queue holds 2 items");
-    for (int i = 0; i < 5; ++i) {
-      assert(q.pop() == i && "pop() should return items in FIFO order");
+      p.join();
     }
-    p.join();
   }
+  // ---- Step 3: close() ----
   {
-    // 4 producers x 1000 items, 3 consumers; close after producers finish.
-    BoundedQueue<int> q(8);
-    std::atomic<long> sum{0}, count{0};
-    std::vector<std::thread> prod, cons;
-    for (int c = 0; c < 3; ++c) {
-      cons.emplace_back([&] {
-        while (auto v = q.pop()) {
-          sum += *v;
-          ++count;
-        }
+    using Queue = BoundedQueue<int>;  // your Queue
+    {
+      // 4 producers x 1000 items, 3 consumers; close after producers finish
+      Queue q(8);
+      std::atomic<long> sum{0}, count{0};
+      std::vector<std::thread> prod, cons;
+      for (int c = 0; c < 3; ++c) {
+        cons.emplace_back([&] {
+          while (auto v = q.pop()) {
+            sum += *v;
+            ++count;
+          }
+        });
+      }
+      for (int p = 0; p < 4; ++p) {
+        prod.emplace_back([&] {
+          for (int i = 1; i <= 1000; ++i) {
+            assert(q.push(i) && "push() should succeed while the queue is open");
+          }
+        });
+      }
+      for (auto& t : prod) {
+        t.join();
+      }
+      q.close();
+      for (auto& t : cons) {
+        t.join();  // consumers drained everything, then got nullopt
+      }
+      assert(count == 4000 && sum == 4L * 500500 &&
+             "pop() should deliver every pushed item exactly once");
+      assert(!q.push(1) && "push() should fail after close()");
+    }
+    {
+      // close() wakes a producer blocked on full and a consumer blocked on empty
+      Queue full(1);
+      assert(full.push(1) && "push() should succeed on an open queue with room");
+      std::thread blocked([&] {
+        assert(!full.push(2) && "close() should wake a producer blocked on a full queue");
       });
-    }
-    for (int p = 0; p < 4; ++p) {
-      prod.emplace_back([&] {
-        for (int i = 1; i <= 1000; ++i) {
-          assert(q.push(i) && "push() should succeed while the queue is open");
-        }
+      Queue empty(1);
+      std::thread waiting([&] {
+        assert(!empty.pop() && "close() should wake a consumer blocked on an empty queue");
       });
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      full.close();
+      empty.close();
+      blocked.join();
+      waiting.join();
+      assert(full.pop() == 1 && !full.pop() &&
+             "pop() should deliver items queued before close(), then nullopt");
     }
-    for (auto& t : prod) {
-      t.join();
-    }
-    q.close();
-    for (auto& t : cons) {
-      t.join();  // consumers drained everything, then got nullopt
-    }
-    assert(count == 4000 && sum == 4L * 500500 &&
-           "pop() should deliver every pushed item exactly once");
-    assert(!q.push(1) && "push() should fail after close()");
   }
+  // ---- Extra: pop with a timeout ----
   {
-    // close() wakes a producer blocked on a full queue, and consumers blocked on empty.
-    BoundedQueue<int> full(1);
-    assert(full.push(1) && "push() should succeed on an open queue with room");
-    std::thread blocked(
-        [&] { assert(!full.push(2) && "close() should wake a producer blocked on a full queue"); });
-    BoundedQueue<int> empty(1);
-    std::thread waiting([&] {
-      assert(!empty.pop() && "close() should wake a consumer blocked on an empty queue");
-    });
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    full.close();
-    empty.close();
-    blocked.join();
-    waiting.join();
-    assert(full.pop() == 1 && !full.pop() &&
-           "pop() should deliver items queued before close(), then nullopt");
-  }
-  {
-    BoundedQueue<int> q(1);
+    using Queue = BoundedQueue<int>;  // your Queue
+    Queue q(1);
     bool closed = true;
     assert(!q.pop_for(std::chrono::milliseconds(20), &closed) && !closed &&
            "pop_for() should time out and report the queue still open");

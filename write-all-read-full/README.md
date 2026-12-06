@@ -35,7 +35,8 @@ using WriteFn = std::function<ssize_t(int, const void*, size_t)>;
 
 int main() {
   std::string sink;
-  WriteFn slow = [&](int, const void* p, size_t n) -> ssize_t {  // writes at most 3 bytes per call
+  // a fake write that writes at most 3 bytes per call
+  WriteFn slow = [&](int, const void* p, size_t n) -> ssize_t {
     size_t k = n < 3 ? n : 3;
     sink.append(static_cast<const char*>(p), k);
     return static_cast<ssize_t>(k);
@@ -108,8 +109,6 @@ Tests to add:
   };
   assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device &&
          "WriteAll() should report a failed write's errno");
-}
-{
   std::string src = "0123456789";
   size_t pos = 0;
   ReadFn trickle = [&](int, void* p, size_t n) -> ssize_t {  // returns 4 bytes at a time

@@ -21,4 +21,5 @@ int main() {
   std::vector<Row> quotes = {{2, "q2"}, {3, "q3"}, {4, "q4"}, {5, "q5"}};
   assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) &&
          "Join() should return one row per key found in both inputs");
+  assert(Join({}, quotes).empty() && "Join() should return nothing when one input is empty");
 }

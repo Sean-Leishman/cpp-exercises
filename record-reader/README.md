@@ -107,12 +107,19 @@ int main() {
 
 > What happens if the log is cut off part-way through a record, or a length field is garbage? Check every bound, and never trust a length read from disk.
 
-Expected shape: `std::optional<std::vector<std::string>> Parse(std::string_view log)`, `nullopt` if the buffer isn't a whole number of valid-length records (update the starter test to `recs->size()` / `(*recs)[0]`).
+Expected shape: `std::optional<std::vector<std::string>> Parse(std::string_view log)`, `nullopt` if the buffer isn't a whole number of valid-length records.
 
-Tests to add (an empty record, a 5000-byte one, a truncated log, a length of 4 GB):
+Replace the step 1 test with this one. It runs the step 1 check through the `optional`, then adds an empty record, a 5000-byte one, a truncated log and a length of 4 GB:
 
 ```cpp
 {
+  std::string short_log;
+  AppendRecord(short_log, "put AAPL 189.5");
+  AppendRecord(short_log, "del MSFT");
+  auto recs = Parse(short_log);
+  assert(recs && recs->size() == 2 && (*recs)[0] == "put AAPL 189.5" &&
+         (*recs)[1] == "del MSFT" && "Parse() should return both records in order");
+
   std::string log;
   AppendRecord(log, "put AAPL 189.5");
   AppendRecord(log, "");
@@ -182,34 +189,41 @@ struct ReplayResult {
 ReplayResult Replay(std::string_view log);
 ```
 
-Tests to add (same four-record `log` as above):
+Tests to add:
 
 ```cpp
-constexpr size_t kHeader = 8;
+{
+  std::string log;
+  AppendRecord(log, "put AAPL 189.5");
+  AppendRecord(log, "");
+  AppendRecord(log, std::string(5000, 'x'));
+  AppendRecord(log, "del MSFT");
+  constexpr size_t kHeader = 8;
 
-// Clean
-auto r = Replay(log);
-assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size() &&
-       "Replay() should read a clean log fully and report Clean");
+  // Clean
+  auto r = Replay(log);
+  assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size() &&
+         "Replay() should read a clean log fully and report Clean");
 
-// Torn tail: every possible crash point inside the last record
-size_t last_start = log.size() - (kHeader + 8);
-for (size_t cut = last_start + 1; cut < log.size(); ++cut) {
-  auto t = Replay(std::string_view(log).substr(0, cut));
-  assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start &&
-         "Replay() should treat a cut inside the last record as a torn tail");
+  // Torn tail: every possible crash point inside the last record
+  size_t last_start = log.size() - (kHeader + 8);
+  for (size_t cut = last_start + 1; cut < log.size(); ++cut) {
+    auto t = Replay(std::string_view(log).substr(0, cut));
+    assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start &&
+           "Replay() should treat a cut inside the last record as a torn tail");
+  }
+
+  // Bad checksum on the last record = torn; in the middle = corrupt
+  std::string bad_last = log;
+  bad_last.back() ^= 1;
+  assert(Replay(bad_last).status == Status::TornTail &&
+         "Replay() should treat a bad checksum on the last record as torn");
+  std::string bad_mid = log;
+  bad_mid[kHeader + 2] ^= 1;  // inside the first payload
+  auto m = Replay(bad_mid);
+  assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 &&
+         "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
 }
-
-// Bad checksum on the last record = torn; in the middle = corrupt
-std::string bad_last = log;
-bad_last.back() ^= 1;
-assert(Replay(bad_last).status == Status::TornTail &&
-       "Replay() should treat a bad checksum on the last record as torn");
-std::string bad_mid = log;
-bad_mid[kHeader + 2] ^= 1;  // inside the first payload
-auto m = Replay(bad_mid);
-assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 &&
-       "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
 ```
 
 **If stuck** (smallest nudge first)
@@ -250,22 +264,33 @@ assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 &&
 
 Expected shape: `ReplayFile(path, chunk)`, returning a `ReplayResult`.
 
-Test to add (same four-record `log`, `last_start` from step 3):
+Test to add:
 
 ```cpp
 #include <cstdio>
 
-const char* path = "wal_test.log";
-std::string torn = log.substr(0, log.size() - 5);
-std::FILE* f = std::fopen(path, "wb");
-std::fwrite(torn.data(), 1, torn.size(), f);
-std::fclose(f);
-auto fr = ReplayFile(path, 7);
-assert(fr.status == Status::TornTail && fr.records.size() == 3 && fr.valid_bytes == last_start &&
-       "ReplayFile() should stop at the torn tail across chunk boundaries");
-assert(fr.records[2].size() == 5000 &&
-       "ReplayFile() should reassemble a record spanning many chunks");
-std::remove(path);
+{
+  std::string log;
+  AppendRecord(log, "put AAPL 189.5");
+  AppendRecord(log, "");
+  AppendRecord(log, std::string(5000, 'x'));
+  AppendRecord(log, "del MSFT");
+  size_t last_start = log.size() - (8 + 8);  // last record: 8-byte header + "del MSFT"
+
+  // File read in small chunks, records spanning chunk boundaries, torn tail
+  const char* path = "wal_test.log";
+  std::string torn = log.substr(0, log.size() - 5);
+  std::FILE* f = std::fopen(path, "wb");
+  std::fwrite(torn.data(), 1, torn.size(), f);
+  std::fclose(f);
+  auto fr = ReplayFile(path, 7);
+  assert(fr.status == Status::TornTail && fr.records.size() == 3 &&
+         fr.valid_bytes == last_start &&
+         "ReplayFile() should stop at the torn tail across chunk boundaries");
+  assert(fr.records[2].size() == 5000 &&
+         "ReplayFile() should reassemble a record spanning many chunks");
+  std::remove(path);
+}
 ```
 
 **If stuck** (smallest nudge first)
@@ -281,7 +306,7 @@ std::remove(path);
 
 ## 3. Solution
 
-[`solution.cpp`](solution.cpp): `ParseA` for step 1, `Replay` for steps 2 and 3, `ReplayFile` for the extra, all tested in its `main()`. In your file `ParseA` is `Parse`. It writes its own `LoadLE32` instead of the starter's `ReadU32`.
+[`solution.cpp`](solution.cpp): `ParseA` for step 1, `Replay` for steps 2 and 3, `ReplayFile` for the extra, all tested in its `main()`. In your file `ParseA` is `Parse`; it already returns the `optional` from step 1, continued, so the solution's step 1 test unwraps it. It writes its own `LoadLE32` instead of the starter's `ReadU32`.
 
 - **Step 1:** check 8 bytes remain before a header, check the payload fits by subtraction, and cap lengths at 16 MB.
 - **Step 2:** one comparison per record: `Crc32(payload) != stored_crc`.

@@ -40,6 +40,7 @@ int main() {
   std::vector<Row> quotes = {{2, "q2"}, {3, "q3"}, {4, "q4"}, {5, "q5"}};
   assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) &&
          "Join() should return one row per key found in both inputs");
+  assert(Join({}, quotes).empty() && "Join() should return nothing when one input is empty");
 }
 ```
 
@@ -76,15 +77,18 @@ int main() {
 
 > Keys can repeat in both inputs. A join returns every combination.
 
-Test to add (the solution calls this `MergeJoin`; here it is `Join`):
+Test to add:
 
 ```cpp
-std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
-std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
-auto mj = Join(l, r);
-assert(mj.size() == 2 * 3 + 1 &&
-       "Join() should emit every pair of rows with equal keys");  // two 2s x three 2s, plus the 3
-assert(mj.back() == (Joined{3, "d", "w"}) && "Join() should end with the pair for the last key");
+{
+  std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
+  std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
+  auto mj = Join(l, r);
+  // two 2s x three 2s, plus the 3
+  assert(mj.size() == 2 * 3 + 1 && "Join() should emit every pair of rows with equal keys");
+  assert(mj.back() == (Joined{3, "d", "w"}) &&
+         "Join() should end with the pair for the last key");
+}
 ```
 
 **If stuck** (smallest nudge first)
@@ -127,26 +131,30 @@ assert(mj.back() == (Joined{3, "d", "w"}) && "Join() should end with the pair fo
 
 Expected shape: a new function `std::vector<Joined> HashJoin(const std::vector<Row>& l, const std::vector<Row>& r)`. Output order doesn't matter, so the test sorts before comparing.
 
-Tests to add (after the step 2 test; they reuse `mj`):
+Tests to add:
 
 ```cpp
 #include <algorithm>
 #include <tuple>
 
-static std::vector<Joined> Sorted(std::vector<Joined> v) {
-  std::sort(v.begin(), v.end(), [](const Joined& a, const Joined& b) {
-    return std::tie(a.key, a.left, a.right) < std::tie(b.key, b.left, b.right);
-  });
-  return v;
+{
+  auto Sorted = [](std::vector<Joined> v) {
+    std::sort(v.begin(), v.end(), [](const Joined& a, const Joined& b) {
+      return std::tie(a.key, a.left, a.right) < std::tie(b.key, b.left, b.right);
+    });
+    return v;
+  };
+  std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
+  std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
+  auto mj = Join(l, r);
+  std::vector<Row> ls = {{3, "d"}, {2, "c"}, {1, "a"}, {2, "b"}};  // unsorted
+  std::vector<Row> rs = {{9, "q"}, {2, "z"}, {3, "w"}, {2, "x"}, {2, "y"}};
+  assert(Sorted(HashJoin(ls, rs)) == Sorted(mj) &&
+         "HashJoin() should match the merge join result on unsorted inputs");
+  // build side chosen by size
+  assert(Sorted(HashJoin(rs, ls)).size() == mj.size() &&
+         "HashJoin() should give the same row count with inputs swapped");
 }
-
-std::vector<Row> ls = {{3, "d"}, {2, "c"}, {1, "a"}, {2, "b"}};  // unsorted
-std::vector<Row> rs = {{9, "q"}, {2, "z"}, {3, "w"}, {2, "x"}, {2, "y"}};
-assert(Sorted(HashJoin(ls, rs)) == Sorted(mj) &&
-       "HashJoin() should match the merge join result on unsorted inputs");
-assert(
-    Sorted(HashJoin(rs, ls)).size() == mj.size() &&
-    "HashJoin() should give the same row count with inputs swapped");  // build side chosen by size
 ```
 
 **If stuck** (smallest nudge first)
@@ -177,9 +185,13 @@ assert(
 Test to add:
 
 ```cpp
-auto lj = LeftMergeJoin(l, r);
-assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right &&
-       "LeftMergeJoin() should keep unmatched left rows with no right value");
+{
+  std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
+  std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
+  auto lj = LeftMergeJoin(l, r);
+  assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right &&
+         "LeftMergeJoin() should keep unmatched left rows with no right value");
+}
 ```
 
 **If stuck** (smallest nudge first)

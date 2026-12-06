@@ -126,26 +126,55 @@ This test passes even with the use-after-free described below. Build with `-fsan
 
 Expected shape: `[[nodiscard]] Subscription subscribe(Handler)`, where `EventBus::Subscription` is move-only, default-constructible, unsubscribes in its destructor, and is safe if the bus is destroyed first.
 
-Tests to add:
+Replace the step 1 and step 2 tests with this one: `subscribe` now returns a `[[nodiscard]]` `Subscription`, and there is no `unsubscribe(id)`. It also adds the RAII tests.
 
 ```cpp
 {
-  EventBus b;
-  std::vector<std::string> got;
   {
-    auto s = b.subscribe([&](const std::string& e) { got.push_back(e); });
-    b.publish("a");
-  }  // subscription dropped
-  b.publish("b");
-  assert((got == std::vector<std::string>{"a"}) &&
-         "dropping the Subscription should unsubscribe its handler");
-
-  EventBus::Subscription outlives;
-  {
-    EventBus tmp;
-    outlives = tmp.subscribe([](const std::string&) {});
+    // the step 1 test, keeping each Subscription alive
+    EventBus b;
+    std::vector<std::string> got;
+    auto s1 = b.subscribe([&](const std::string& e) { got.push_back("1:" + e); });
+    auto s2 = b.subscribe([&](const std::string& e) { got.push_back("2:" + e); });
+    b.publish("tick");
+    assert((got == std::vector<std::string>{"1:tick", "2:tick"}) &&
+           "publish() should call every handler in subscribe order");
   }
-}  // bus destroyed first; subscription's destructor is still safe
+  {
+    // the step 2 test, unsubscribing by resetting a Subscription
+    EventBus b;
+    std::vector<std::string> log;
+    EventBus::Subscription self, other;
+    other = b.subscribe([&](const std::string&) { log.push_back("other"); });
+    self = b.subscribe([&](const std::string&) {
+      log.push_back("self");
+      self.reset();
+      other.reset();
+    });
+    auto third = b.subscribe([&](const std::string&) { log.push_back("third"); });
+    b.publish("1");
+    b.publish("2");
+    assert((log == std::vector<std::string>{"other", "self", "third", "third"}) &&
+           "unsubscribing during publish() should be safe and stop later publishes");
+  }
+  {
+    EventBus b;
+    std::vector<std::string> got;
+    {
+      auto s = b.subscribe([&](const std::string& e) { got.push_back(e); });
+      b.publish("a");
+    }  // subscription dropped
+    b.publish("b");
+    assert((got == std::vector<std::string>{"a"}) &&
+           "dropping the Subscription should unsubscribe its handler");
+
+    EventBus::Subscription outlives;
+    {
+      EventBus tmp;
+      outlives = tmp.subscribe([](const std::string&) {});
+    }
+  }  // bus destroyed first; subscription's destructor is still safe
+}
 ```
 
 **If stuck** (smallest nudge first)
@@ -173,6 +202,33 @@ Tests to add:
 
 ### Extra: `publish` and `subscribe` from many threads
 
+Test to add:
+
+```cpp
+#include <atomic>
+#include <thread>
+
+{
+  EventBus b;
+  std::atomic<long> total{0};
+  auto keep = b.subscribe([&](const std::string&) { ++total; });
+  std::vector<std::thread> ts;
+  for (int t = 0; t < 4; ++t) {
+    ts.emplace_back([&] {
+      for (int i = 0; i < 1000; ++i) {
+        b.publish("x");
+        // subscribe and unsubscribe while others publish
+        auto temp = b.subscribe([](const std::string&) {});
+      }
+    });
+  }
+  for (auto& t : ts) {
+    t.join();
+  }
+  assert(total == 4000 && "publish() should reach the handler once per call across threads");
+}
+```
+
 **If stuck** (smallest nudge first)
 - Which part of `publish` actually needs the lock?
 - Only reading the handler set needs it; calling the handlers must happen without it.
@@ -195,7 +251,7 @@ Tests to add:
 
 ## 3. Solution
 
-[`solution.cpp`](solution.cpp): one class per step (`BusA`, `BusB`, `Bus`), templated on the event type and tested with `int` and `std::string` events; `Bus` also covers the extra. The tests above are adapted to the starter's `EventBus` with string events.
+[`solution.cpp`](solution.cpp): one class per step (`BusA`, `BusB`, `Bus`), templated on the event type and tested with `std::string` events; `Bus` also covers the extra.
 
 - **Step 1:** a vector of `std::function`; `publish` calls each.
 - **Step 2:** a `std::map<Id, handler>`; `publish` walks a copy of the ids and copies each handler before calling it.

@@ -15,7 +15,8 @@ using WriteFn = std::function<ssize_t(int, const void*, size_t)>;
 
 int main() {
   std::string sink;
-  WriteFn slow = [&](int, const void* p, size_t n) -> ssize_t {  // writes at most 3 bytes per call
+  // a fake write that writes at most 3 bytes per call
+  WriteFn slow = [&](int, const void* p, size_t n) -> ssize_t {
     size_t k = n < 3 ? n : 3;
     sink.append(static_cast<const char*>(p), k);
     return static_cast<ssize_t>(k);

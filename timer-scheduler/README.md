@@ -88,14 +88,14 @@ Test to add:
 {
   Scheduler s;
   std::vector<int> ran;
-  Id b = 0;
+  decltype(s.schedule(0, [] {})) b = 0;
   s.schedule(1, [&] {
     ran.push_back(1);
     s.cancel(b);
     s.schedule(3, [&] { ran.push_back(9); });
   });
   b = s.schedule(2, [&] { ran.push_back(2); });
-  Id c = s.schedule(2, [&] { ran.push_back(3); });
+  auto c = s.schedule(2, [&] { ran.push_back(3); });
   assert(s.cancel(c) && !s.cancel(c) && "cancel() should succeed once and then return false");
   s.run_due(5);
   assert((ran == std::vector<int>{1, 9}) &&
@@ -135,33 +135,39 @@ Test to add:
 
 Expected shape: `[[nodiscard]] TimerHandle schedule(Time, std::function<void()>)`. `TimerHandle` is move-only, cancels in its destructor, has `cancel()` and `release()` (let the timer fire anyway), and is safe if the scheduler is destroyed first.
 
-`schedule` now returns a handle instead of an `Id`, so the step 2 test no longer compiles against this class. The solution keeps the step 2 class as the inner implementation and wraps it; keep a copy of it under its own name if you want both tests to run.
+`schedule` now returns a handle instead of an id, so the earlier tests no longer pass against this class: the step 1 test drops its handles, which cancels its timers, and the step 2 test calls `cancel(id)`. Replace the step 1 and step 2 tests with these. The solution keeps the step 2 class as the inner implementation and wraps it; keep a copy of it under its own name if you want all the tests to run.
 
 Tests to add:
 
 ```cpp
-{  // handle cancels on destruction; release() keeps the timer
-  Scheduler s;
-  int fired = 0;
-  {
-    auto h = s.schedule(1, [&] { ++fired; });
-  }  // handle dropped: cancelled
-  auto keep = s.schedule(1, [&] { ++fired; });
-  auto moved = std::move(keep);  // ownership moves; still one timer
-  s.run_due(1);
-  assert(fired == 1 && "~TimerHandle() should cancel; a moved handle should keep its timer");
-  auto r = s.schedule(2, [&] { ++fired; });
-  r.release();
-  s.run_due(2);
-  assert(fired == 2 && "release() should keep the timer after the handle is gone");
-}
-{  // the scheduler can die first
-  TimerHandle outlives;
+#include <utility>
+
+{
+  // handle cancels on destruction; release() keeps the timer
   {
     Scheduler s;
-    outlives = s.schedule(1, [] {});
-  }  // scheduler destroyed first
-}  // handle's destructor is still safe
+    int fired = 0;
+    {
+      auto h = s.schedule(1, [&] { ++fired; });
+    }  // handle dropped: cancelled
+    auto keep = s.schedule(1, [&] { ++fired; });
+    auto moved = std::move(keep);  // ownership moves; still one timer
+    s.run_due(1);
+    assert(fired == 1 && "~TimerHandle() should cancel; a moved handle should keep its timer");
+    auto r = s.schedule(2, [&] { ++fired; });
+    r.release();
+    s.run_due(2);
+    assert(fired == 2 && "release() should keep the timer after the handle is gone");
+  }
+  // the scheduler can die first
+  {
+    TimerHandle outlives;
+    {
+      Scheduler s;
+      outlives = s.schedule(1, [] {});
+    }  // scheduler destroyed first
+  }  // handle's destructor is still safe
+}
 ```
 
 **If stuck** (smallest nudge first)

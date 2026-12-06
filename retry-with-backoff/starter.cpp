@@ -23,4 +23,6 @@ int main() {
   };
   assert(Retry(flaky, 5) == 42 && calls == 3 &&
          "Retry() should return the value after two retryable failures");
+  calls = 0;
+  assert(!Retry(flaky, 2) && calls == 2 && "Retry() should give up after max attempts");
 }

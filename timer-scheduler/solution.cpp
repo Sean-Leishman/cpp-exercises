@@ -210,9 +210,10 @@ class ThreadedScheduler {
 };
 
 int main() {
-  // Stage A
+  // ---- Step 1: schedule and run_due ----
   {
-    SchedulerA s;
+    using Scheduler = SchedulerA;  // your Scheduler
+    Scheduler s;
     std::vector<int> ran;
     s.schedule(10, [&] { ran.push_back(1); });
     s.schedule(5, [&] { ran.push_back(2); });
@@ -223,49 +224,59 @@ int main() {
     assert((ran == std::vector<int>{2, 1, 3}) &&
            "run_due() should run earliest first, ties in schedule order");
   }
-  // Stage B: cancel, and a callback that cancels another and schedules itself again
+
+  // ---- Step 2: cancel, and callbacks that change the scheduler ----
   {
-    SchedulerB s;
+    using Scheduler = SchedulerB;  // your Scheduler
+    Scheduler s;
     std::vector<int> ran;
-    Id b = 0;
+    decltype(s.schedule(0, [] {})) b = 0;
     s.schedule(1, [&] {
       ran.push_back(1);
       s.cancel(b);
       s.schedule(3, [&] { ran.push_back(9); });
     });
     b = s.schedule(2, [&] { ran.push_back(2); });
-    Id c = s.schedule(2, [&] { ran.push_back(3); });
+    auto c = s.schedule(2, [&] { ran.push_back(3); });
     assert(s.cancel(c) && !s.cancel(c) && "cancel() should succeed once and then return false");
     s.run_due(5);
     assert((ran == std::vector<int>{1, 9}) &&
            "run_due() should honour cancels and schedules made by callbacks");
     assert(s.size() == 0 && "size() should be 0 once every timer has run or been cancelled");
   }
-  // Stage C: handle cancels on destruction; release() keeps the timer; scheduler can die first
+
+  // ---- Step 3: an RAII handle ----
   {
-    SchedulerC s;
-    int fired = 0;
+    using Scheduler = SchedulerC;  // your Scheduler
+    // handle cancels on destruction; release() keeps the timer
     {
-      auto h = s.schedule(1, [&] { ++fired; });
-    }  // handle dropped: cancelled
-    auto keep = s.schedule(1, [&] { ++fired; });
-    auto moved = std::move(keep);  // ownership moves; still one timer
-    s.run_due(1);
-    assert(fired == 1 && "~TimerHandle() should cancel; a moved handle should keep its timer");
-    auto r = s.schedule(2, [&] { ++fired; });
-    r.release();
-    s.run_due(2);
-    assert(fired == 2 && "release() should keep the timer after the handle is gone");
+      Scheduler s;
+      int fired = 0;
+      {
+        auto h = s.schedule(1, [&] { ++fired; });
+      }  // handle dropped: cancelled
+      auto keep = s.schedule(1, [&] { ++fired; });
+      auto moved = std::move(keep);  // ownership moves; still one timer
+      s.run_due(1);
+      assert(fired == 1 && "~TimerHandle() should cancel; a moved handle should keep its timer");
+      auto r = s.schedule(2, [&] { ++fired; });
+      r.release();
+      s.run_due(2);
+      assert(fired == 2 && "release() should keep the timer after the handle is gone");
+    }
+    // the scheduler can die first
+    {
+      TimerHandle outlives;
+      {
+        Scheduler s;
+        outlives = s.schedule(1, [] {});
+      }  // scheduler destroyed first
+    }  // handle's destructor is still safe
   }
+
+  // ---- Extra: a worker thread on a real clock ----
   {
-    TimerHandle outlives;
-    {
-      SchedulerC s;
-      outlives = s.schedule(1, [] {});
-    }  // scheduler destroyed first
-  }  // handle's destructor is still safe
-  // Extension
-  {
+    // ThreadedScheduler is a new class, so nothing to map.
     std::mutex m;
     std::vector<int> order;
     {
@@ -278,7 +289,7 @@ int main() {
         std::lock_guard lk(m);
         order.push_back(1);
       });
-      Id x = s.schedule_in(std::chrono::milliseconds(40), [&] {
+      auto x = s.schedule_in(std::chrono::milliseconds(40), [&] {
         std::lock_guard lk(m);
         order.push_back(99);
       });

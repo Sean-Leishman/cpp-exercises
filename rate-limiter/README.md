@@ -26,12 +26,15 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 // `now` is in milliseconds and passed in by the tests; there is no real clock.
 
 int main() {
-  RateLimiter r(10, 3);  // 10 per second, bursts of 3
+  // 10 per second, bursts of 3
+  RateLimiter r(10, 3);
   assert(r.allow(0) && r.allow(0) && r.allow(0) &&
          "allow() should permit a burst of 3 requests at once");
   assert(!r.allow(0) && "allow() should refuse once the burst is used up");
   assert(!r.allow(50) && "allow() should refuse while only half a request has refilled");
   assert(r.allow(100) && "allow() should permit again once a request refills after 100 ms");
+  assert(r.allow(1000) && r.allow(1000) && r.allow(1000) && !r.allow(1000) &&
+         "allow() should cap refilled requests at the burst size of 3");
 }
 ```
 
@@ -92,7 +95,8 @@ Test to add:
          "evict_idle() should keep clients whose buckets have not refilled");
   assert(l.evict_idle(1000) == 2 &&
          "evict_idle() should forget clients whose buckets are full again");
-  assert(l.allow("a", 1000) && "allow() should treat an evicted client as new with a full bucket");
+  assert(l.allow("a", 1000) &&
+         "allow() should treat an evicted client as new with a full bucket");
 }
 ```
 
@@ -154,6 +158,39 @@ Test to add:
 ### Extra: many threads
 
 > Many threads now call `allow()` for many clients at once.
+
+Expected shape: `ShardedLimiter(rate, burst)` with `bool allow(const std::string& client, Time now)`, safe to call from many threads.
+
+Test to add:
+
+```cpp
+#include <string>
+#include <thread>
+#include <vector>
+
+{
+  ShardedLimiter l(1000, 100);
+  std::vector<std::thread> ts;
+  std::vector<int> allowed(4);
+  for (int t = 0; t < 4; ++t) {
+    ts.emplace_back([&, t] {
+      for (int i = 0; i < 1000; ++i) {
+        allowed[t] += l.allow("shared", 0) + l.allow("c" + std::to_string(t), 0);
+      }
+    });
+  }
+  for (auto& th : ts) {
+    th.join();
+  }
+  int total = 0;
+  for (int a : allowed) {
+    total += a;
+  }
+  // "shared" gives 100 in total; each thread's own client gives 100.
+  assert(total == 100 + 4 * 100 &&
+         "allow() should grant each key exactly its limit across threads");
+}
+```
 
 **If stuck** (smallest nudge first)
 - What does one lock around everything cost when every core is handling requests?

@@ -71,11 +71,13 @@ int main() {
 
 > What does each call to `intern` cost, even when the string is already known? Store each string once, and don't allocate when looking up a string you've seen before.
 
-A common first attempt keys the map by views into a `std::vector<std::string>`. If that's what comes back, show it and ask: *"This passes a test with long names. Is it correct?"* The test below crashes it in a normal build: re-interning reads the dangling views.
+A common first attempt keys the map by views into a `std::vector<std::string>`. If that's what comes back, show it and ask: *"This passes a test with long names. Is it correct?"* The test below fails against it in a normal build: lookups read the dangling views.
 
 Test to add (more strings, so the storage grows, and a lookup from a `std::string`):
 
 ```cpp
+#include <vector>
+
 {
   Interner in;
   auto a = in.intern("apple"), b = in.intern("banana");
@@ -90,7 +92,7 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
     assert(in.intern("k" + std::to_string(i)) == ids[i] &&
            "intern() should find every string again after growth");
   }
-  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42") &&
+  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k4") == in.intern("k4") &&
          "name() and intern() should stay stable after growth");
 }
 ```
@@ -101,7 +103,7 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
 - Storage that never moves: a `std::deque<std::string>`, a `std::vector<std::unique_ptr<std::string>>`, or the map's own keys. `find` with the `string_view` first; only on a miss store the string and insert a view of the stored copy.
 
 **Watch for**
-- Views into a `std::vector<std::string>`: growth moves short strings' characters (up to 15 in libstdc++), so the views dangle; the step 2 test segfaults (ASan calls it heap-use-after-free).
+- Views into a `std::vector<std::string>`: growth moves short strings' characters (up to 15 in libstdc++), so the views dangle; the step 2 test fails in a normal build (ASan calls it heap-use-after-free).
   ```cpp
   names_.emplace_back(s);           // names_ is a std::vector<std::string>
   ids_.emplace(names_.back(), id);  // ✗ view dangles when names_ grows
@@ -268,7 +270,7 @@ Not in the solution file.
 
 ## 3. Solution
 
-[`solution.cpp`](solution.cpp): one class per step (`InternerA`, `InternerB`, `InternerC`) plus the extra (`InternerConcurrent`) and the broken version (`InternerBroken`), all tested in its `main()`. In your file they're all `Interner`. Run the broken one with `clang++ -std=c++20 solution.cpp && ./a.out trap`: it segfaults in a normal build. Add `-fsanitize=address` to see the use-after-free named.
+[`solution.cpp`](solution.cpp): one class per step (`InternerA`, `InternerB`, `InternerC`) plus the extra (`InternerConcurrent`) and the broken version (`InternerBroken`), all tested in its `main()`. Run the broken one with `clang++ -std=c++20 solution.cpp && ./a.out trap`: it fails its first assert in a normal build. Add `-fsanitize=address` to see the use-after-free named.
 
 - **Step 1:** `unordered_map<std::string, Id>` plus `vector<std::string>`; works, but allocates per lookup and stores every name twice.
 - **Step 2:** each string stored once in a `std::deque`, which never moves it; the map is keyed by `string_view`s into it.

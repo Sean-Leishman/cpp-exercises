@@ -75,11 +75,11 @@ int main() {
 
 Expected shape: `size_t entries() const` for the test.
 
-Test to add (uses `loads` and `load` from the top of `main()`; the solution's class is `CacheB<std::string, std::string>`):
+Test to add (uses `loads` and `load` from the top of `main()`):
 
 ```cpp
-loads = 0;
 {
+  loads = 0;
   Cache c;
   {
     auto a = c.get("x", load);
@@ -115,7 +115,7 @@ loads = 0;
 
 > Now many threads call `get()` at once. Two threads asking for the same missing key should cause one load, not two.
 
-Tests to add (the solution's class is `ConcurrentCache<std::string, std::string>`):
+Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step 2 test still compiles):
 
 ```cpp
 #include <atomic>
@@ -142,7 +142,8 @@ Tests to add (the solution's class is `ConcurrentCache<std::string, std::string>
   }
   assert(n == 1 && "get() should run the loader once for concurrent callers of a key");
   for (auto& g : got) {
-    assert(g.get() == got[0].get() && "get() should hand every concurrent caller the same object");
+    assert(g.get() == got[0].get() &&
+           "get() should hand every concurrent caller the same object");
   }
 
   std::atomic<int> attempts{0};
@@ -166,7 +167,8 @@ Tests to add (the solution's class is `ConcurrentCache<std::string, std::string>
     t.join();
   }
   assert(errors == 4 && "get() should rethrow the loader's error to every waiting caller");
-  assert(*c.get("bad", load) == "data:bad" && "get() should retry the load after a failed attempt");
+  assert(*c.get("bad", load) == "data:bad" &&
+         "get() should retry the load after a failed attempt");
 }
 ```
 

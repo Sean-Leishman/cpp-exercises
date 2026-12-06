@@ -19,10 +19,15 @@ class InternerA {
  public:
   Id intern(std::string_view s) {
     auto [it, inserted] = ids_.try_emplace(std::string(s), static_cast<Id>(names_.size()));
-    if (inserted) names_.push_back(it->first);
+    if (inserted) {
+      names_.push_back(it->first);
+    }
     return it->second;
   }
-  std::string_view name(Id id) const { return names_.at(id); }
+  std::string_view name(Id id) const {
+    return names_.at(id);
+  }
+
  private:
   std::unordered_map<std::string, Id> ids_;
   std::vector<std::string> names_;
@@ -35,11 +40,17 @@ class InternerA {
 class InternerBroken {
  public:
   Id intern(std::string_view s) {
-    if (auto it = ids_.find(s); it != ids_.end()) return it->second;
+    if (auto it = ids_.find(s); it != ids_.end()) {
+      return it->second;
+    }
     names_.emplace_back(s);
     ids_.emplace(names_.back(), static_cast<Id>(names_.size() - 1));
     return static_cast<Id>(names_.size() - 1);
   }
+  std::string_view name(Id id) const {
+    return names_.at(id);
+  }
+
  private:
   std::vector<std::string> names_;
   std::unordered_map<std::string_view, Id> ids_;
@@ -49,13 +60,18 @@ class InternerBroken {
 class InternerB {
  public:
   Id intern(std::string_view s) {
-    if (auto it = ids_.find(s); it != ids_.end()) return it->second;  // hit: no allocation
+    if (auto it = ids_.find(s); it != ids_.end()) {
+      return it->second;  // hit: no allocation
+    }
     const std::string& stored = names_.emplace_back(s);  // deque never moves existing elements
     Id id = static_cast<Id>(names_.size() - 1);
     ids_.emplace(stored, id);
     return id;
   }
-  std::string_view name(Id id) const { return names_.at(id); }
+  std::string_view name(Id id) const {
+    return names_.at(id);
+  }
+
  private:
   std::deque<std::string> names_;
   std::unordered_map<std::string_view, Id> ids_;  // views into names_
@@ -65,7 +81,9 @@ class InternerB {
 class InternerC {
  public:
   Id intern(std::string_view s) {
-    if (auto it = ids_.find(s); it != ids_.end()) return it->second;
+    if (auto it = ids_.find(s); it != ids_.end()) {
+      return it->second;
+    }
     std::string_view stored = store(s);
     Id id = static_cast<Id>(names_.size());
     names_.push_back(stored);
@@ -73,7 +91,10 @@ class InternerC {
     return id;
   }
   // Valid for as long as the interner lives: blocks are never freed or moved.
-  std::string_view name(Id id) const { return names_.at(id); }
+  std::string_view name(Id id) const {
+    return names_.at(id);
+  }
+
  private:
   static constexpr size_t kBlock = 64 * 1024;
   std::string_view store(std::string_view s) {
@@ -103,11 +124,15 @@ class InternerConcurrent {
   Id intern(std::string_view s) {
     {
       std::shared_lock lk(m_);  // many readers at once
-      if (auto it = ids_.find(s); it != ids_.end()) return it->second;
+      if (auto it = ids_.find(s); it != ids_.end()) {
+        return it->second;
+      }
     }
     std::unique_lock lk(m_);
     // Check again: another thread may have added it between the two locks.
-    if (auto it = ids_.find(s); it != ids_.end()) return it->second;
+    if (auto it = ids_.find(s); it != ids_.end()) {
+      return it->second;
+    }
     const std::string& stored = names_.emplace_back(s);
     Id id = static_cast<Id>(names_.size() - 1);
     ids_.emplace(stored, id);
@@ -117,8 +142,9 @@ class InternerConcurrent {
     std::shared_lock lk(m_);
     return names_.at(id);  // safe to use after unlocking: deque elements never move
   }
+
  private:
-  mutable std::shared_mutex m_;
+  mutable std::shared_mutex m_;  // mutable: the const name() must lock it
   std::deque<std::string> names_;
   std::unordered_map<std::string_view, Id> ids_;
 };
@@ -128,15 +154,23 @@ void BasicTest() {
   I in;
   auto a = in.intern("apple"), b = in.intern("banana");
   std::string s = "apple";
-  assert(in.intern(s) == a && a != b && "intern() should give distinct ids and the same id for a repeat");
-  for (int i = 0; i < 5000; ++i) in.intern("k" + std::to_string(i));  // force growth
-  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42") && "name() and intern() should stay stable after growth");
+  assert(in.intern(s) == a && a != b &&
+         "intern() should give distinct ids and the same id for a repeat");
+  std::vector<decltype(a)> ids;
+  for (int i = 0; i < 5000; ++i) {
+    ids.push_back(in.intern("k" + std::to_string(i)));  // force growth
+  }
+  for (int i = 0; i < 5000; ++i) {
+    assert(in.intern("k" + std::to_string(i)) == ids[i] &&
+           "intern() should find every string again after growth");
+  }
+  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42") &&
+         "name() and intern() should stay stable after growth");
 }
 
 int main(int argc, char**) {
-  if (argc > 1) {  // ./interner trap: run the broken version (AddressSanitizer reports it)
-    InternerBroken bad;
-    for (int i = 0; i < 100; ++i) bad.intern("k" + std::to_string(i));
+  if (argc > 1) {  // ./a.out trap: the broken version crashes the same test in a normal build
+    BasicTest<InternerBroken>();
     return 0;
   }
   BasicTest<InternerA>();
@@ -147,20 +181,31 @@ int main(int argc, char**) {
     InternerC c;
     std::string big(40000, 'x');
     auto id = c.intern(big);
-    for (int i = 0; i < 20000; ++i) c.intern("w" + std::to_string(i));
-    assert(c.name(id) == big && c.intern(big) == id && "name() should still return a large string after many interns");
+    for (int i = 0; i < 20000; ++i) {
+      c.intern("w" + std::to_string(i));
+    }
+    assert(c.name(id) == big && c.intern(big) == id &&
+           "name() should still return a large string after many interns");
   }
   {
     InternerConcurrent in;
     std::vector<std::thread> ts;
     std::vector<std::vector<decltype(in.intern(""))>> got(4);
-    for (int t = 0; t < 4; ++t)
+    for (int t = 0; t < 4; ++t) {
       ts.emplace_back([&, t] {
-        for (int i = 0; i < 2000; ++i) got[t].push_back(in.intern("s" + std::to_string(i % 500)));
+        for (int i = 0; i < 2000; ++i) {
+          got[t].push_back(in.intern("s" + std::to_string(i % 500)));
+        }
       });
-    for (auto& th : ts) th.join();
-    for (int t = 1; t < 4; ++t) assert(got[t] == got[0] && "intern() should give every thread the same ids");
-    assert(in.name(got[0][7]) == "s7" && "name() should return the string interned under concurrency");
+    }
+    for (auto& th : ts) {
+      th.join();
+    }
+    for (int t = 1; t < 4; ++t) {
+      assert(got[t] == got[0] && "intern() should give every thread the same ids");
+    }
+    assert(in.name(got[0][7]) == "s7" &&
+           "name() should return the string interned under concurrency");
   }
   return 0;
 }

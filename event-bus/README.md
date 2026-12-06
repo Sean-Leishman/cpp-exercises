@@ -23,22 +23,17 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 #include <string>
 #include <vector>
 
-class EventBus {
- public:
-  using Handler = std::function<void(const std::string&)>;
-  // Every handler subscribed so far is called on each publish.
-  void subscribe(Handler h) { (void)h; }        // TODO
-  void publish(const std::string& e) { (void)e; }  // TODO
-};
+// TODO: write a class EventBus.
+// subscribe(handler) registers a handler; publish(event) calls every handler, in subscribe order.
 
-// ---- Tests ----
 int main() {
   EventBus b;
   std::vector<std::string> got;
   b.subscribe([&](const std::string& e) { got.push_back("1:" + e); });
   b.subscribe([&](const std::string& e) { got.push_back("2:" + e); });
   b.publish("tick");
-  assert((got == std::vector<std::string>{"1:tick", "2:tick"}) && "publish() should call every handler in subscribe order");
+  assert((got == std::vector<std::string>{"1:tick", "2:tick"}) &&
+         "publish() should call every handler in subscribe order");
 }
 ```
 
@@ -50,7 +45,9 @@ int main() {
 **Watch for**
 - A handler that subscribes during `publish`: `push_back` can reallocate the vector the loop is walking.
   ```cpp
-  for (auto& h : handlers_) h(e);   // ✗ h may subscribe: push_back invalidates the loop
+  for (auto& h : handlers_) {
+    h(e);  // ✗ h may subscribe: push_back invalidates the loop
+  }
   ```
 
 **Ask**
@@ -74,12 +71,17 @@ Test to add:
   EventBus b;
   std::vector<std::string> log;
   EventBus::Id self = 0, other = 0;
-  self = b.subscribe([&](const std::string&) { log.push_back("self"); b.unsubscribe(self); b.unsubscribe(other); });
+  self = b.subscribe([&](const std::string&) {
+    log.push_back("self");
+    b.unsubscribe(self);
+    b.unsubscribe(other);
+  });
   other = b.subscribe([&](const std::string&) { log.push_back("other"); });
   b.subscribe([&](const std::string&) { log.push_back("third"); });
   b.publish("1");
   b.publish("2");
-  assert((log == std::vector<std::string>{"self", "third", "third"}) && "unsubscribe() during publish() should skip removed handlers");
+  assert((log == std::vector<std::string>{"self", "third", "third"}) &&
+         "unsubscribe() during publish() should skip removed handlers");
 }
 ```
 
@@ -93,13 +95,16 @@ This test passes even with the use-after-free described below. Build with `-fsan
 **Watch for**
 - Erasing from the container inside the loop that walks it.
   ```cpp
-  for (auto& [id, h] : handlers_)
-    h(e);                           // ✗ h calls unsubscribe: erase invalidates this iterator
+  for (auto& [id, h] : handlers_) {
+    h(e);  // ✗ h calls unsubscribe: erase invalidates this iterator
+  }
   ```
 - Calling the handler where it sits in the map (`it->second(e)`): a self-unsubscribe destroys the running `std::function` and its captures. Every test passes; AddressSanitizer reports heap-use-after-free.
   ```cpp
   auto it = handlers_.find(id);
-  if (it != handlers_.end()) it->second(e);  // ✗ self-unsubscribe frees the function mid-call
+  if (it != handlers_.end()) {
+    it->second(e);  // ✗ self-unsubscribe frees the function mid-call
+  }
   ```
 - Not knowing what a lambda's captures are or where they live.
 
@@ -132,10 +137,14 @@ Tests to add:
     b.publish("a");
   }  // subscription dropped
   b.publish("b");
-  assert((got == std::vector<std::string>{"a"}) && "dropping the Subscription should unsubscribe its handler");
+  assert((got == std::vector<std::string>{"a"}) &&
+         "dropping the Subscription should unsubscribe its handler");
 
   EventBus::Subscription outlives;
-  { EventBus tmp; outlives = tmp.subscribe([](const std::string&) {}); }
+  {
+    EventBus tmp;
+    outlives = tmp.subscribe([](const std::string&) {});
+  }
 }  // bus destroyed first; subscription's destructor is still safe
 ```
 
@@ -148,8 +157,10 @@ Tests to add:
 - A raw pointer to the bus inside `Subscription`: it dangles when the bus is destroyed first.
   ```cpp
   class Subscription {
-    EventBus* bus_;                 // ✗ dangles if the bus dies first
-    ~Subscription() { bus_->unsubscribe(id_); }
+    EventBus* bus_;  // ✗ dangles if the bus dies first
+    ~Subscription() {
+      bus_->unsubscribe(id_);
+    }
   ```
 - A move that doesn't empty the source: the moved-from `Subscription` unsubscribes too.
   ```cpp
@@ -171,7 +182,9 @@ Tests to add:
 - Calling handlers while holding a lock.
   ```cpp
   std::lock_guard lk(m_);
-  for (auto& [id, h] : handlers_) h(e);  // ✗ a handler re-entering the bus deadlocks
+  for (auto& [id, h] : handlers_) {
+    h(e);  // ✗ a handler re-entering the bus deadlocks
+  }
   ```
 
 **Ask**

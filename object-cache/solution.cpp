@@ -17,11 +17,14 @@ template <class K, class V>
 class CacheA {
  public:
   std::shared_ptr<const V> get(const K& k, const std::function<V(const K&)>& load) {
-    if (auto it = m_.find(k); it != m_.end()) return it->second;
+    if (auto it = m_.find(k); it != m_.end()) {
+      return it->second;
+    }
     auto p = std::make_shared<const V>(load(k));
     m_.emplace(k, p);
     return p;  // problem to discuss: nothing is ever freed
   }
+
  private:
   std::unordered_map<K, std::shared_ptr<const V>> m_;
 };
@@ -32,14 +35,19 @@ class CacheB {
  public:
   std::shared_ptr<const V> get(const K& k, const std::function<V(const K&)>& load) {
     if (auto it = m_.find(k); it != m_.end()) {
-      if (auto p = it->second.lock()) return p;  // someone still holds it: share it
-      m_.erase(it);                              // expired: drop the stale entry
+      if (auto p = it->second.lock()) {
+        return p;  // someone still holds it: share it
+      }
+      m_.erase(it);  // expired: drop the stale entry
     }
     auto p = std::make_shared<const V>(load(k));
     m_.emplace(k, p);  // weak_ptr: the cache itself doesn't keep the object alive
     return p;
   }
-  size_t entries() const { return m_.size(); }
+  size_t entries() const {
+    return m_.size();
+  }
+
  private:
   std::unordered_map<K, std::weak_ptr<const V>> m_;
 };
@@ -54,13 +62,15 @@ class ConcurrentCache {
   Ptr get(const K& k, const std::function<V(const K&)>& load) {
     std::unique_lock lk(m_);
     if (auto it = ready_.find(k); it != ready_.end()) {
-      if (auto p = it->second.lock()) return p;
+      if (auto p = it->second.lock()) {
+        return p;
+      }
       ready_.erase(it);
     }
     if (auto it = loading_.find(k); it != loading_.end()) {
       auto f = it->second;  // copy the future before unlocking
       lk.unlock();
-      return f.get();       // waits for the loader; rethrows if it failed
+      return f.get();  // waits for the loader; rethrows if it failed
     }
     std::promise<Ptr> promise;
     loading_.emplace(k, promise.get_future().share());
@@ -81,6 +91,7 @@ class ConcurrentCache {
       throw;
     }
   }
+
  private:
   std::mutex m_;
   std::unordered_map<K, std::weak_ptr<const V>> ready_;
@@ -89,11 +100,15 @@ class ConcurrentCache {
 
 int main() {
   int loads = 0;
-  auto load = [&](const std::string& k) { ++loads; return "data:" + k; };
+  auto load = [&](const std::string& k) {
+    ++loads;
+    return "data:" + k;
+  };
   {
     CacheA<std::string, std::string> c;
     auto a = c.get("x", load), b = c.get("x", load);
-    assert(a == b && loads == 1 && "get() should return the same object for a key and load it once");
+    assert(a == b && loads == 1 &&
+           "get() should return the same object for a key and load it once");
   }
   loads = 0;
   {
@@ -101,10 +116,12 @@ int main() {
     {
       auto a = c.get("x", load);
       auto b = c.get("x", load);
-      assert(a.get() == b.get() && loads == 1 && "get() should share one object while a caller still holds it");
+      assert(a.get() == b.get() && loads == 1 &&
+             "get() should share one object while a caller still holds it");
     }
-    auto again = c.get("x", load);               // everyone let go: loaded again
-    assert(loads == 2 && *again == "data:x" && c.entries() == 1 && "get() should reload once every holder has released the object");
+    auto again = c.get("x", load);  // everyone let go: loaded again
+    assert(loads == 2 && *again == "data:x" && c.entries() == 1 &&
+           "get() should reload once every holder has released the object");
   }
   {
     ConcurrentCache<std::string, std::string> c;
@@ -116,10 +133,17 @@ int main() {
     };
     std::vector<std::shared_ptr<const std::string>> got(8);
     std::vector<std::thread> ts;
-    for (int i = 0; i < 8; ++i) ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
-    for (auto& t : ts) t.join();
+    for (int i = 0; i < 8; ++i) {
+      ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
+    }
+    for (auto& t : ts) {
+      t.join();
+    }
     assert(n == 1 && "get() should run the loader once for concurrent callers of a key");
-    for (auto& g : got) assert(g.get() == got[0].get() && "get() should hand every concurrent caller the same object");
+    for (auto& g : got) {
+      assert(g.get() == got[0].get() &&
+             "get() should hand every concurrent caller the same object");
+    }
 
     std::atomic<int> attempts{0};
     auto failing = [&](const std::string&) -> std::string {
@@ -129,11 +153,21 @@ int main() {
     };
     std::atomic<int> errors{0};
     ts.clear();
-    for (int i = 0; i < 4; ++i)
-      ts.emplace_back([&] { try { c.get("bad", failing); } catch (const std::runtime_error&) { ++errors; } });
-    for (auto& t : ts) t.join();
+    for (int i = 0; i < 4; ++i) {
+      ts.emplace_back([&] {
+        try {
+          c.get("bad", failing);
+        } catch (const std::runtime_error&) {
+          ++errors;
+        }
+      });
+    }
+    for (auto& t : ts) {
+      t.join();
+    }
     assert(errors == 4 && "get() should rethrow the loader's error to every waiting caller");
-    assert(*c.get("bad", load) == "data:bad" && "get() should retry the load after a failed attempt");
+    assert(*c.get("bad", load) == "data:bad" &&
+           "get() should retry the load after a failed attempt");
   }
   return 0;
 }

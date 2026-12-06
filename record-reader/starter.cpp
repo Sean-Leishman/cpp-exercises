@@ -1,6 +1,5 @@
-// Record reader: starter file. Code on top, tests in main() below.
+// Record reader. Write your code above main(); the tests are in main() below.
 // Log format: each record is [u32 length][u32 crc32 of payload][payload], little-endian.
-// Everything above the line is provided. You write Parse().
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -19,33 +18,38 @@ uint32_t Crc32(std::string_view data) {  // standard CRC-32
     std::array<uint32_t, 256> t{};
     for (uint32_t i = 0; i < 256; ++i) {
       uint32_t c = i;
-      for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      for (int k = 0; k < 8; ++k) {
+        c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      }
       t[i] = c;
     }
     return t;
   }();
   uint32_t c = 0xFFFFFFFFu;
-  for (unsigned char ch : data) c = table[(c ^ ch) & 0xff] ^ (c >> 8);
+  for (unsigned char ch : data) {
+    c = table[(c ^ ch) & 0xff] ^ (c >> 8);
+  }
   return c ^ 0xFFFFFFFFu;
 }
 void AppendRecord(std::string& log, std::string_view payload) {
-  auto le32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) log.push_back(char(v >> (8 * i))); };
+  auto le32 = [&](uint32_t v) {
+    for (int i = 0; i < 4; ++i) {
+      log.push_back(char(v >> (8 * i)));
+    }
+  };
   le32(static_cast<uint32_t>(payload.size()));
   le32(Crc32(payload));
   log.append(payload);
 }
 // ------------------------------------------------------------------------------
 
-// TODO: return every record's payload, in order.
-std::vector<std::string> Parse(std::string_view log) {
-  (void)log;
-  return {};
-}
+// TODO: write Parse(log): return every record's payload, in order.
 
 int main() {
   std::string log;
   AppendRecord(log, "put AAPL 189.5");
   AppendRecord(log, "del MSFT");
   auto recs = Parse(log);
-  assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT" && "Parse() should return both records in order");
+  assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT" &&
+         "Parse() should return both records in order");
 }

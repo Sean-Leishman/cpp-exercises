@@ -1,17 +1,11 @@
-// Text editor with undo/redo: starter file. Code on top, tests in main() below.
+// Text editor with undo and redo. Write your code above main(); the tests are in main() below.
 #include <cassert>
 #include <string>
 
-class Editor {
- public:
-  void insert(size_t pos, const std::string& s) { text_.insert(pos, s); }
-  void erase(size_t pos, size_t len) { text_.erase(pos, len); }
-  bool undo() { return false; }  // TODO: reverse the last edit; false if there's nothing to undo
-  bool redo() { return false; }  // TODO: re-apply the last undone edit
-  const std::string& text() const { return text_; }
- private:
-  std::string text_;
-};
+// TODO: write a class Editor holding a string.
+// insert(pos, s) and erase(pos, len) edit it; text() returns it.
+// undo() reverses the last edit and redo() re-applies the last undone one;
+// both return false when there's nothing to do.
 
 int main() {
   Editor ed;

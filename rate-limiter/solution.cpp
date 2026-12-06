@@ -23,12 +23,17 @@ class TokenBucket {
   bool allow(Time now) {
     tokens_ = std::min(burst_, tokens_ + (now - last_) * rate_);
     last_ = now;
-    if (tokens_ < 1.0) return false;
+    if (tokens_ < 1.0) {
+      return false;
+    }
     tokens_ -= 1.0;
     return true;
   }
   // A bucket idle this long is full again, so forgetting it changes nothing.
-  bool idle_and_full(Time now) const { return tokens_ + (now - last_) * rate_ >= burst_; }
+  bool idle_and_full(Time now) const {
+    return tokens_ + (now - last_) * rate_ >= burst_;
+  }
+
  private:
   double rate_, burst_, tokens_;
   Time last_;
@@ -46,7 +51,10 @@ class PerClientLimiter {
   size_t evict_idle(Time now) {
     return std::erase_if(buckets_, [&](const auto& kv) { return kv.second.idle_and_full(now); });
   }
-  size_t clients() const { return buckets_.size(); }
+  size_t clients() const {
+    return buckets_.size();
+  }
+
  private:
   double rate_, burst_;
   std::unordered_map<std::string, TokenBucket> buckets_;
@@ -59,11 +67,16 @@ class SlidingWindow {
  public:
   SlidingWindow(size_t limit, Time window) : limit_(limit), window_(window) {}
   bool allow(Time now) {
-    while (!times_.empty() && times_.front() <= now - window_) times_.pop_front();
-    if (times_.size() >= limit_) return false;
+    while (!times_.empty() && times_.front() <= now - window_) {
+      times_.pop_front();
+    }
+    if (times_.size() >= limit_) {
+      return false;
+    }
     times_.push_back(now);
     return true;
   }
+
  private:
   size_t limit_;
   Time window_;
@@ -76,13 +89,16 @@ class SlidingWindow {
 class ShardedLimiter {
  public:
   ShardedLimiter(double rate, double burst, size_t shards = 16) : shards_(shards) {
-    for (auto& s : shards_) s.limiter = std::make_unique<PerClientLimiter>(rate, burst);
+    for (auto& s : shards_) {
+      s.limiter = std::make_unique<PerClientLimiter>(rate, burst);
+    }
   }
   bool allow(const std::string& client, Time now) {
     Shard& s = shards_[std::hash<std::string>{}(client) % shards_.size()];
     std::lock_guard lk(s.m);
     return s.limiter->allow(client, now);
   }
+
  private:
   struct Shard {
     std::mutex m;
@@ -94,37 +110,53 @@ class ShardedLimiter {
 int main() {
   {
     TokenBucket b(10, 3);  // 10 per second, bursts of 3
-    assert(b.allow(0) && b.allow(0) && b.allow(0) && !b.allow(0) && "allow() should permit a burst of 3, then refuse");
+    assert(b.allow(0) && b.allow(0) && b.allow(0) && !b.allow(0) &&
+           "allow() should permit a burst of 3, then refuse");
     assert(!b.allow(50) && "allow() should refuse while only half a token has refilled");
     assert(b.allow(100) && "allow() should permit again once a token refills after 100 ms");
-    assert(b.allow(1000) && b.allow(1000) && b.allow(1000) && !b.allow(1000) && "allow() should cap refilled tokens at the burst size of 3");
+    assert(b.allow(1000) && b.allow(1000) && b.allow(1000) && !b.allow(1000) &&
+           "allow() should cap refilled tokens at the burst size of 3");
   }
   {
     PerClientLimiter l(1, 1);
-    assert(l.allow("a", 0) && !l.allow("a", 0) && l.allow("b", 0) && "allow() should keep each client's budget separate");
+    assert(l.allow("a", 0) && !l.allow("a", 0) && l.allow("b", 0) &&
+           "allow() should keep each client's budget separate");
     assert(l.clients() == 2 && "clients() should count both clients seen so far");
-    assert(l.evict_idle(500) == 0 && "evict_idle() should keep clients whose buckets have not refilled");
-    assert(l.evict_idle(1000) == 2 && "evict_idle() should forget clients whose buckets are full again");
-    assert(l.allow("a", 1000) && "allow() should treat an evicted client as new with a full bucket");
+    assert(l.evict_idle(500) == 0 &&
+           "evict_idle() should keep clients whose buckets have not refilled");
+    assert(l.evict_idle(1000) == 2 &&
+           "evict_idle() should forget clients whose buckets are full again");
+    assert(l.allow("a", 1000) &&
+           "allow() should treat an evicted client as new with a full bucket");
   }
   {
     SlidingWindow w(2, 1000);
-    assert(w.allow(0) && w.allow(10) && !w.allow(999) && "allow() should refuse a third request inside the 1000 ms window");
+    assert(w.allow(0) && w.allow(10) && !w.allow(999) &&
+           "allow() should refuse a third request inside the 1000 ms window");
     assert(w.allow(1000) && "allow() should permit once the oldest request leaves the window");
   }
   {
     ShardedLimiter l(1000, 100);
     std::vector<std::thread> ts;
     std::vector<int> allowed(4);
-    for (int t = 0; t < 4; ++t)
+    for (int t = 0; t < 4; ++t) {
       ts.emplace_back([&, t] {
-        for (int i = 0; i < 1000; ++i)
+        for (int i = 0; i < 1000; ++i) {
           allowed[t] += l.allow("shared", 0) + l.allow("c" + std::to_string(t), 0);
+        }
       });
-    for (auto& th : ts) th.join();
+    }
+    for (auto& th : ts) {
+      th.join();
+    }
     int total = 0;
-    for (int a : allowed) total += a;
-    assert(total == 100 + 4 * 100 && "allow() should grant each key exactly its limit across threads");  // "shared" gave 100 in total; each own client gave 100
+    for (int a : allowed) {
+      total += a;
+    }
+    assert(total == 100 + 4 * 100 &&
+           "allow() should grant each key exactly its limit across threads");  // "shared" gave 100
+                                                                               // in total; each own
+                                                                               // client gave 100
   }
   return 0;
 }

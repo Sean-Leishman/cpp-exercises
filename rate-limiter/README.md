@@ -21,19 +21,14 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 #include <cassert>
 #include <cstdint>
 
-using Time = int64_t;  // milliseconds; tests pass "now" explicitly
+// TODO: write a class RateLimiter(rate_per_sec, burst) with allow(now).
+// Allow bursts of up to `burst` requests, refilling at `rate_per_sec` per second.
+// `now` is in milliseconds and passed in by the tests; there is no real clock.
 
-// Allow bursts of up to `burst` requests, refilling at `rate_per_sec` requests per second.
-class RateLimiter {
- public:
-  RateLimiter(double rate_per_sec, double burst) { (void)rate_per_sec; (void)burst; }
-  bool allow(Time now) { (void)now; return true; }  // TODO
-};
-
-// ---- Tests ----
 int main() {
   RateLimiter r(10, 3);  // 10 per second, bursts of 3
-  assert(r.allow(0) && r.allow(0) && r.allow(0) && "allow() should permit a burst of 3 requests at once");
+  assert(r.allow(0) && r.allow(0) && r.allow(0) &&
+         "allow() should permit a burst of 3 requests at once");
   assert(!r.allow(0) && "allow() should refuse once the burst is used up");
   assert(!r.allow(50) && "allow() should refuse while only half a request has refilled");
   assert(r.allow(100) && "allow() should permit again once a request refills after 100 ms");
@@ -49,7 +44,10 @@ int main() {
 - A sleeping thread or timer per limiter to add tokens.
   ```cpp
   refill_ = std::thread([this] {  // ✗ a thread per limiter, forever
-    for (;;) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); tokens_ += 1; }
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      tokens_ += 1;
+    }
   });
   ```
 - Using the wall clock instead of a monotonic one.
@@ -68,7 +66,7 @@ int main() {
 - *Why not a timer that adds a token every 100 ms?* A timer per limiter costs a thread or timer wheel entry each. Computing the refill from the elapsed time when a request arrives gives the same answer with no background work.
 - *What if `now` goes backwards?* Tokens shrink and could go negative. Use a monotonic clock (`std::chrono::steady_clock`, never the wall clock), and ignore negative elapsed time defensively.
 - *Is `double` a good type for the tokens?* Fine here, but rounding can lose or gain tiny amounts over millions of calls. Integer micro-tokens avoid it.
-- *How do you test this without sleeping?* Pass the time in, as the starter does, so tests are instant and repeatable.
+- *How do you test this without sleeping?* Pass the time in, as the tests do, so tests are instant and repeatable.
 
 ---
 
@@ -87,10 +85,13 @@ Test to add:
 
 {
   PerClientLimiter l(1, 1);
-  assert(l.allow("a", 0) && !l.allow("a", 0) && l.allow("b", 0) && "allow() should keep each client's budget separate");
+  assert(l.allow("a", 0) && !l.allow("a", 0) && l.allow("b", 0) &&
+         "allow() should keep each client's budget separate");
   assert(l.clients() == 2 && "clients() should count both clients seen so far");
-  assert(l.evict_idle(500) == 0 && "evict_idle() should keep clients whose buckets have not refilled");
-  assert(l.evict_idle(1000) == 2 && "evict_idle() should forget clients whose buckets are full again");
+  assert(l.evict_idle(500) == 0 &&
+         "evict_idle() should keep clients whose buckets have not refilled");
+  assert(l.evict_idle(1000) == 2 &&
+         "evict_idle() should forget clients whose buckets are full again");
   assert(l.allow("a", 1000) && "allow() should treat an evicted client as new with a full bucket");
 }
 ```
@@ -127,7 +128,8 @@ Test to add:
 ```cpp
 {
   SlidingWindow w(2, 1000);
-  assert(w.allow(0) && w.allow(10) && !w.allow(999) && "allow() should refuse a third request inside the 1000 ms window");
+  assert(w.allow(0) && w.allow(10) && !w.allow(999) &&
+         "allow() should refuse a third request inside the 1000 ms window");
   assert(w.allow(1000) && "allow() should permit once the oldest request leaves the window");
 }
 ```
@@ -140,8 +142,9 @@ Test to add:
 **Watch for**
 - The window edge: a request exactly `window` ms after the oldest must be allowed.
   ```cpp
-  while (!times_.empty() && times_.front() < now - window_)  // ✗ keeps one exactly window_ old
+  while (!times_.empty() && times_.front() < now - window_) {  // ✗ keeps one exactly window_ old
     times_.pop_front();
+  }
   ```
 
 **Ask**
@@ -172,7 +175,7 @@ Test to add:
 
 ## 3. Solution
 
-[`solution.cpp`](solution.cpp): one class per step (`TokenBucket`, `PerClientLimiter`, `SlidingWindow`) plus the extra (`ShardedLimiter`), all tested in its `main()`. `TokenBucket` is the starter's `RateLimiter`.
+[`solution.cpp`](solution.cpp): one class per step (`TokenBucket`, `PerClientLimiter`, `SlidingWindow`) plus the extra (`ShardedLimiter`), all tested in its `main()`. `TokenBucket` is the tests' `RateLimiter`.
 
 - **Step 1:** a token bucket that refills lazily from the elapsed time; no timer thread.
 - **Step 2:** a map of buckets; evict any bucket that is full again, since a new one starts full.

@@ -30,6 +30,7 @@ class Scheduler {
       node.mapped()(now);
     }
   }
+
  private:
   using Task = std::move_only_function<void(Time)>;  // C++23: holds move-only captures
   Id add(Time due, Task t) {
@@ -42,7 +43,9 @@ class Scheduler {
 
 struct Order {
   int expired = 0;
-  void expire(int reason) { expired = reason; }
+  void expire(int reason) {
+    expired = reason;
+  }
 };
 
 int main() {
@@ -66,6 +69,7 @@ int main() {
   s.schedule_with_time(1, [&](Time t) { when = t; });
 
   s.run_due(5);
-  assert(sum == 5 && seen == "hello" && got == 7 && o.expired == 42 && when == 5 && "schedule() and schedule_with_time() should pass args to the callback");
+  assert(sum == 5 && seen == "hello" && got == 7 && o.expired == 42 && when == 5 &&
+         "schedule() and schedule_with_time() should pass args to the callback");
   return 0;
 }

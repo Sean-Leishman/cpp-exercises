@@ -19,7 +19,6 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 
 ```cpp
 // Log format: each record is [u32 length][u32 crc32 of payload][payload], little-endian.
-// Everything above the line is provided. You write Parse().
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -38,36 +37,40 @@ uint32_t Crc32(std::string_view data) {  // standard CRC-32
     std::array<uint32_t, 256> t{};
     for (uint32_t i = 0; i < 256; ++i) {
       uint32_t c = i;
-      for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      for (int k = 0; k < 8; ++k) {
+        c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      }
       t[i] = c;
     }
     return t;
   }();
   uint32_t c = 0xFFFFFFFFu;
-  for (unsigned char ch : data) c = table[(c ^ ch) & 0xff] ^ (c >> 8);
+  for (unsigned char ch : data) {
+    c = table[(c ^ ch) & 0xff] ^ (c >> 8);
+  }
   return c ^ 0xFFFFFFFFu;
 }
 void AppendRecord(std::string& log, std::string_view payload) {
-  auto le32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) log.push_back(char(v >> (8 * i))); };
+  auto le32 = [&](uint32_t v) {
+    for (int i = 0; i < 4; ++i) {
+      log.push_back(char(v >> (8 * i)));
+    }
+  };
   le32(static_cast<uint32_t>(payload.size()));
   le32(Crc32(payload));
   log.append(payload);
 }
 // ------------------------------------------------------------------------------
 
-// TODO: return every record's payload, in order.
-std::vector<std::string> Parse(std::string_view log) {
-  (void)log;
-  return {};
-}
+// TODO: write Parse(log): return every record's payload, in order.
 
-// ---- Tests ----
 int main() {
   std::string log;
   AppendRecord(log, "put AAPL 189.5");
   AppendRecord(log, "del MSFT");
   auto recs = Parse(log);
-  assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT" && "Parse() should return both records in order");
+  assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT" &&
+         "Parse() should return both records in order");
 }
 ```
 
@@ -79,7 +82,8 @@ int main() {
 **Watch for**
 - Reading the length with `*reinterpret_cast<const uint32_t*>`: unaligned access and a strict-aliasing violation, both undefined behaviour.
   ```cpp
-  uint32_t len = *reinterpret_cast<const uint32_t*>(log.data() + pos);  // ✗ unaligned, breaks aliasing: UB
+  uint32_t len =
+      *reinterpret_cast<const uint32_t*>(log.data() + pos);  // ✗ unaligned, breaks aliasing: UB
   ```
 - Ignoring byte order.
   ```cpp
@@ -116,10 +120,12 @@ Tests to add (an empty record, a 5000-byte one, a truncated log, a length of 4 G
   AppendRecord(log, "del MSFT");
 
   auto a = Parse(log);
-  assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty() && "Parse() should return all 4 records, including the empty one");
-  assert(!Parse(std::string_view(log).substr(0, log.size() - 3)) && "Parse() should reject a truncated log");
+  assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty() &&
+         "Parse() should return all 4 records, including the empty one");
+  assert(!Parse(std::string_view(log).substr(0, log.size() - 3)) &&
+         "Parse() should reject a truncated log");
   std::string garbage = log;
-  garbage[0] = garbage[1] = garbage[2] = garbage[3] = '\xff';        // length = 4 GB
+  garbage[0] = garbage[1] = garbage[2] = garbage[3] = '\xff';  // length = 4 GB
   assert(!Parse(garbage) && "Parse() should reject a huge length without allocating it");
 }
 ```
@@ -132,7 +138,9 @@ Tests to add (an empty record, a 5000-byte one, a truncated log, a length of 4 G
 **Watch for**
 - Checking `pos + 8 + len <= size`, which can overflow.
   ```cpp
-  if (pos + 8 + len > log.size()) return std::nullopt;  // ✗ the sum can wrap and pass
+  if (pos + 8 + len > log.size()) {
+    return std::nullopt;  // ✗ the sum can wrap and pass
+  }
   ```
 - Trusting a garbage length: allocating 4 GB, or reading past the buffer.
   ```cpp
@@ -181,23 +189,27 @@ constexpr size_t kHeader = 8;
 
 // Clean
 auto r = Replay(log);
-assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size() && "Replay() should read a clean log fully and report Clean");
+assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size() &&
+       "Replay() should read a clean log fully and report Clean");
 
 // Torn tail: every possible crash point inside the last record
 size_t last_start = log.size() - (kHeader + 8);
 for (size_t cut = last_start + 1; cut < log.size(); ++cut) {
   auto t = Replay(std::string_view(log).substr(0, cut));
-  assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start && "Replay() should treat a cut inside the last record as a torn tail");
+  assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start &&
+         "Replay() should treat a cut inside the last record as a torn tail");
 }
 
 // Bad checksum on the last record = torn; in the middle = corrupt
 std::string bad_last = log;
 bad_last.back() ^= 1;
-assert(Replay(bad_last).status == Status::TornTail && "Replay() should treat a bad checksum on the last record as torn");
+assert(Replay(bad_last).status == Status::TornTail &&
+       "Replay() should treat a bad checksum on the last record as torn");
 std::string bad_mid = log;
 bad_mid[kHeader + 2] ^= 1;  // inside the first payload
 auto m = Replay(bad_mid);
-assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 && "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
+assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 &&
+       "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
 ```
 
 **If stuck** (smallest nudge first)
@@ -208,12 +220,19 @@ assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 &&
 **Watch for**
 - Crashing, or throwing away the whole log, on a torn tail.
   ```cpp
-  if (left < 8) throw std::runtime_error("short header");  // ✗ restart fails on a torn tail
-  if (len > left - 8) return {};                           // ✗ drops every good record
+  if (left < 8) {
+    throw std::runtime_error("short header");  // ✗ restart fails on a torn tail
+  }
+  if (len > left - 8) {
+    return {};  // ✗ drops every good record
+  }
   ```
 - Silently skipping corruption in the middle: someone must look before data is lost.
   ```cpp
-  if (Crc32(payload) != ReadU32(log, pos + 4)) { pos += 8 + len; continue; }  // ✗ drops it, still reports Clean
+  if (Crc32(payload) != ReadU32(log, pos + 4)) {
+    pos += 8 + len;
+    continue;
+  }  // ✗ drops it, still reports Clean
   ```
 
 **Other solutions that are fine**
@@ -242,8 +261,10 @@ std::FILE* f = std::fopen(path, "wb");
 std::fwrite(torn.data(), 1, torn.size(), f);
 std::fclose(f);
 auto fr = ReplayFile(path, 7);
-assert(fr.status == Status::TornTail && fr.records.size() == 3 && fr.valid_bytes == last_start && "ReplayFile() should stop at the torn tail across chunk boundaries");
-assert(fr.records[2].size() == 5000 && "ReplayFile() should reassemble a record spanning many chunks");
+assert(fr.status == Status::TornTail && fr.records.size() == 3 && fr.valid_bytes == last_start &&
+       "ReplayFile() should stop at the torn tail across chunk boundaries");
+assert(fr.records[2].size() == 5000 &&
+       "ReplayFile() should reassemble a record spanning many chunks");
 std::remove(path);
 ```
 

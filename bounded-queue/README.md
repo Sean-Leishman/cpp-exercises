@@ -23,24 +23,16 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 #include <deque>
 #include <thread>
 
-// A queue shared by producer and consumer threads. pop() waits until there's an item.
-class Queue {
- public:
-  void push(int v) { q_.push_back(v); }  // TODO: make it safe from many threads
-  int pop() {                            // TODO: wait until there's an item
-    int v = q_.front();
-    q_.pop_front();
-    return v;
-  }
- private:
-  std::deque<int> q_;
-};
+// TODO: write a class Queue that producer and consumer threads share.
+// push(int) adds an item; pop() waits until there's an item, then returns it.
 
-// ---- Tests ----
 int main() {
   Queue q;
-  std::thread consumer([&] { assert(q.pop() == 1 && q.pop() == 2 && "pop() should wait for and return items in push order"); });
-  std::this_thread::sleep_for(std::chrono::milliseconds(50));  // consumer is now waiting on an empty queue
+  std::thread consumer([&] {
+    assert(q.pop() == 1 && q.pop() == 2 && "pop() should wait for and return items in push order");
+  });
+  std::this_thread::sleep_for(
+      std::chrono::milliseconds(50));  // consumer is now waiting on an empty queue
   q.push(1);
   q.push(2);
   consumer.join();
@@ -56,18 +48,22 @@ int main() {
 - `wait()` with no predicate or loop: a spurious wake-up pops from an empty deque.
   ```cpp
   std::unique_lock lk(m_);
-  not_empty_.wait(lk);              // ✗ nothing re-checks q_.empty() after waking
+  not_empty_.wait(lk);  // ✗ nothing re-checks q_.empty() after waking
   int v = q_.front();
   ```
 - Sleeping or spinning instead of a condition variable.
   ```cpp
-  while (q_.empty())                // ✗ polls instead of sleeping on a condition variable
+  while (q_.empty()) {  // ✗ polls instead of sleeping on a condition variable
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
   ```
 - Checking `empty()` and popping under two separate lock acquisitions.
   ```cpp
-  { std::unique_lock lk(m_); not_empty_.wait(lk, [this] { return !q_.empty(); }); }
-  std::lock_guard lk(m_);           // ✗ another consumer may pop in between
+  {
+    std::unique_lock lk(m_);
+    not_empty_.wait(lk, [this] { return !q_.empty(); });
+  }
+  std::lock_guard lk(m_);  // ✗ another consumer may pop in between
   int v = q_.front();
   ```
 
@@ -96,10 +92,17 @@ Test to add:
 {
   Queue q(2);
   std::atomic<int> pushed{0};
-  std::thread p([&] { for (int i = 0; i < 5; ++i) { q.push(i); ++pushed; } });
+  std::thread p([&] {
+    for (int i = 0; i < 5; ++i) {
+      q.push(i);
+      ++pushed;
+    }
+  });
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
   assert(pushed == 2 && "push() should block once the queue holds 2 items");
-  for (int i = 0; i < 5; ++i) assert(q.pop() == i && "pop() should return items in FIFO order");
+  for (int i = 0; i < 5; ++i) {
+    assert(q.pop() == i && "pop() should return items in FIFO order");
+  }
   p.join();
 }
 ```
@@ -114,7 +117,7 @@ Test to add:
   ```cpp
   cv_.wait(lk, [this] { return q_.size() < cap_; });  // producers and consumers share cv_
   q_.push_back(v);
-  cv_.notify_one();                 // ✗ may wake another producer, not a consumer
+  cv_.notify_one();  // ✗ may wake another producer, not a consumer
   ```
 
 **Other solutions that are fine**
@@ -140,28 +143,47 @@ Tests to add:
   Queue q(8);
   std::atomic<long> sum{0}, count{0};
   std::vector<std::thread> prod, cons;
-  for (int c = 0; c < 3; ++c)
-    cons.emplace_back([&] { while (auto v = q.pop()) { sum += *v; ++count; } });
-  for (int p = 0; p < 4; ++p)
-    prod.emplace_back([&] { for (int i = 1; i <= 1000; ++i) assert(q.push(i) && "push() should succeed while the queue is open"); });
-  for (auto& t : prod) t.join();
+  for (int c = 0; c < 3; ++c) {
+    cons.emplace_back([&] {
+      while (auto v = q.pop()) {
+        sum += *v;
+        ++count;
+      }
+    });
+  }
+  for (int p = 0; p < 4; ++p) {
+    prod.emplace_back([&] {
+      for (int i = 1; i <= 1000; ++i) {
+        assert(q.push(i) && "push() should succeed while the queue is open");
+      }
+    });
+  }
+  for (auto& t : prod) {
+    t.join();
+  }
   q.close();
-  for (auto& t : cons) t.join();
-  assert(count == 4000 && sum == 4L * 500500 && "pop() should deliver every pushed item exactly once");
+  for (auto& t : cons) {
+    t.join();
+  }
+  assert(count == 4000 && sum == 4L * 500500 &&
+         "pop() should deliver every pushed item exactly once");
   assert(!q.push(1) && "push() should fail after close()");
 }
 {  // close() wakes a producer blocked on full and a consumer blocked on empty
   Queue full(1);
   assert(full.push(1) && "push() should succeed on an open queue with room");
-  std::thread blocked([&] { assert(!full.push(2) && "close() should wake a producer blocked on a full queue"); });
+  std::thread blocked(
+      [&] { assert(!full.push(2) && "close() should wake a producer blocked on a full queue"); });
   Queue empty(1);
-  std::thread waiting([&] { assert(!empty.pop() && "close() should wake a consumer blocked on an empty queue"); });
+  std::thread waiting(
+      [&] { assert(!empty.pop() && "close() should wake a consumer blocked on an empty queue"); });
   std::this_thread::sleep_for(std::chrono::milliseconds(30));
   full.close();
   empty.close();
   blocked.join();
   waiting.join();
-  assert(full.pop() == 1 && !full.pop() && "pop() should deliver items queued before close(), then nullopt");
+  assert(full.pop() == 1 && !full.pop() &&
+         "pop() should deliver items queued before close(), then nullopt");
 }
 ```
 
@@ -174,19 +196,26 @@ Tests to add:
 - `notify_one` in `close()`: all but one waiter sleep forever and `join()` hangs.
   ```cpp
   void close() {
-    { std::lock_guard lk(m_); closed_ = true; }
-    not_empty_.notify_one();        // ✗ wakes one waiter; the rest hang
+    {
+      std::lock_guard lk(m_);
+      closed_ = true;
+    }
+    not_empty_.notify_one();  // ✗ wakes one waiter; the rest hang
   }
   ```
 - Setting `closed_` outside the mutex (even as an atomic): a waiter can check the predicate, miss the notify, then sleep forever.
   ```cpp
   void close() {
-    closed_ = true;                 // ✗ no lock: a waiter can miss this
+    closed_ = true;  // ✗ no lock: a waiter can miss this
     not_empty_.notify_all();
   ```
 - `close()` silently dropping queued items.
   ```cpp
-  { std::lock_guard lk(m_); closed_ = true; q_.clear(); }  // ✗ queued items never reach consumers
+  {
+    std::lock_guard lk(m_);
+    closed_ = true;
+    q_.clear();
+  }  // ✗ queued items never reach consumers
   ```
 
 **Other solutions that are fine**
@@ -208,8 +237,12 @@ Tests to add:
 **Watch for**
 - Returning `nullopt` for both timeout and closed with no way to tell them apart.
   ```cpp
-  if (!not_empty_.wait_for(lk, d, pred)) return std::nullopt;  // timed out
-  if (q_.empty()) return std::nullopt;  // ✗ closed looks exactly like a timeout
+  if (!not_empty_.wait_for(lk, d, pred)) {
+    return std::nullopt;  // timed out
+  }
+  if (q_.empty()) {
+    return std::nullopt;  // ✗ closed looks exactly like a timeout
+  }
   ```
 
 **Other solutions that are fine** (many consumers fighting over one lock)

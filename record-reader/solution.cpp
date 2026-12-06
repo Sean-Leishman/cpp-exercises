@@ -14,7 +14,9 @@ static uint32_t LoadLE32(const unsigned char* p) {
   return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
 }
 static void StoreLE32(std::string& out, uint32_t v) {
-  for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+  for (int i = 0; i < 4; ++i) {
+    out.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+  }
 }
 
 // Standard CRC-32 (the zlib / Ethernet one), table-driven.
@@ -23,13 +25,17 @@ static uint32_t Crc32(std::string_view data) {
     std::array<uint32_t, 256> t{};
     for (uint32_t i = 0; i < 256; ++i) {
       uint32_t c = i;
-      for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      for (int k = 0; k < 8; ++k) {
+        c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      }
       t[i] = c;
     }
     return t;
   }();
   uint32_t c = 0xFFFFFFFFu;
-  for (unsigned char b : data) c = table[(c ^ b) & 0xff] ^ (c >> 8);
+  for (unsigned char b : data) {
+    c = table[(c ^ b) & 0xff] ^ (c >> 8);
+  }
   return c ^ 0xFFFFFFFFu;
 }
 
@@ -49,10 +55,14 @@ std::optional<std::vector<std::string>> ParseA(std::string_view buf) {
   std::vector<std::string> out;
   size_t pos = 0;
   while (pos < buf.size()) {
-    if (buf.size() - pos < kHeader) return std::nullopt;  // not even a header left
+    if (buf.size() - pos < kHeader) {
+      return std::nullopt;  // not even a header left
+    }
     auto* p = reinterpret_cast<const unsigned char*>(buf.data() + pos);
     uint32_t len = LoadLE32(p);
-    if (len > kMaxRecord || len > buf.size() - pos - kHeader) return std::nullopt;  // no overflow: subtract, don't add
+    if (len > kMaxRecord || len > buf.size() - pos - kHeader) {
+      return std::nullopt;  // no overflow: subtract, don't add
+    }
     out.emplace_back(buf.substr(pos + kHeader, len));
     pos += kHeader + len;
   }
@@ -72,11 +82,20 @@ ReplayResult Replay(std::string_view buf) {
   size_t pos = 0;
   while (pos < buf.size()) {
     size_t left = buf.size() - pos;
-    if (left < kHeader) { r.status = Status::TornTail; break; }      // crashed mid-header
+    if (left < kHeader) {
+      r.status = Status::TornTail;
+      break;
+    }  // crashed mid-header
     auto* p = reinterpret_cast<const unsigned char*>(buf.data() + pos);
     uint32_t len = LoadLE32(p), crc = LoadLE32(p + 4);
-    if (len > kMaxRecord) { r.status = Status::Corrupt; break; }    // garbage length
-    if (len > left - kHeader) { r.status = Status::TornTail; break; }  // crashed mid-payload
+    if (len > kMaxRecord) {
+      r.status = Status::Corrupt;
+      break;
+    }  // garbage length
+    if (len > left - kHeader) {
+      r.status = Status::TornTail;
+      break;
+    }  // crashed mid-payload
     std::string_view payload = buf.substr(pos + kHeader, len);
     if (Crc32(payload) != crc) {
       // A complete record with a bad checksum. If it's the very last record it is
@@ -96,7 +115,9 @@ ReplayResult Replay(std::string_view buf) {
 ReplayResult ReplayFile(const char* path, size_t chunk = 4096) {
   std::FILE* f = std::fopen(path, "rb");
   ReplayResult total;
-  if (!f) return total;
+  if (!f) {
+    return total;
+  }
   std::string carry;  // bytes of a record that started in an earlier chunk
   std::vector<char> buf(chunk);
   size_t consumed = 0;  // bytes before `carry` that were fully parsed
@@ -104,14 +125,19 @@ ReplayResult ReplayFile(const char* path, size_t chunk = 4096) {
     size_t n = std::fread(buf.data(), 1, buf.size(), f);
     carry.append(buf.data(), n);
     ReplayResult part = Replay(carry);
-    for (auto& rec : part.records) total.records.push_back(std::move(rec));
+    for (auto& rec : part.records) {
+      total.records.push_back(std::move(rec));
+    }
     consumed += part.valid_bytes;
     carry.erase(0, part.valid_bytes);  // keep only the unfinished record
     if (n == 0) {                      // end of file: whatever is left is the tail
       total.status = carry.empty() ? Status::Clean : part.status;
       break;
     }
-    if (part.status == Status::Corrupt) { total.status = Status::Corrupt; break; }
+    if (part.status == Status::Corrupt) {
+      total.status = Status::Corrupt;
+      break;
+    }
   }
   total.valid_bytes = consumed;
   std::fclose(f);
@@ -127,31 +153,37 @@ int main() {
 
   // Stage A
   auto a = ParseA(log);
-  assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty() && "Parse() should return all 4 records, including the empty one");
-  assert(!ParseA(std::string_view(log).substr(0, log.size() - 3)) && "Parse() should reject a truncated log");
+  assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty() &&
+         "Parse() should return all 4 records, including the empty one");
+  assert(!ParseA(std::string_view(log).substr(0, log.size() - 3)) &&
+         "Parse() should reject a truncated log");
   std::string garbage = log;
-  garbage[0] = garbage[1] = garbage[2] = garbage[3] = '\xff';           // length = 4 GB
+  garbage[0] = garbage[1] = garbage[2] = garbage[3] = '\xff';  // length = 4 GB
   assert(!ParseA(garbage) && "Parse() should reject a huge length without allocating it");
 
   // Stage B/C: clean
   auto r = Replay(log);
-  assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size() && "Replay() should read a clean log fully and report Clean");
+  assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size() &&
+         "Replay() should read a clean log fully and report Clean");
 
   // Torn tail: every possible crash point inside the last record
   size_t last_start = log.size() - (kHeader + 8);
   for (size_t cut = last_start + 1; cut < log.size(); ++cut) {
     auto t = Replay(std::string_view(log).substr(0, cut));
-    assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start && "Replay() should treat a cut inside the last record as a torn tail");
+    assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start &&
+           "Replay() should treat a cut inside the last record as a torn tail");
   }
 
   // Bad checksum on the last record = torn; in the middle = corrupt
   std::string bad_last = log;
   bad_last.back() ^= 1;
-  assert(Replay(bad_last).status == Status::TornTail && "Replay() should treat a bad checksum on the last record as torn");
+  assert(Replay(bad_last).status == Status::TornTail &&
+         "Replay() should treat a bad checksum on the last record as torn");
   std::string bad_mid = log;
   bad_mid[kHeader + 2] ^= 1;  // inside the first payload
   auto m = Replay(bad_mid);
-  assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 && "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
+  assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 &&
+         "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
 
   // Extension: file read in small chunks, records spanning chunk boundaries, torn tail
   const char* path = "wal_test.log";
@@ -160,8 +192,10 @@ int main() {
   std::fwrite(torn.data(), 1, torn.size(), f);
   std::fclose(f);
   auto fr = ReplayFile(path, 7);
-  assert(fr.status == Status::TornTail && fr.records.size() == 3 && fr.valid_bytes == last_start && "ReplayFile() should stop at the torn tail across chunk boundaries");
-  assert(fr.records[2].size() == 5000 && "ReplayFile() should reassemble a record spanning many chunks");
+  assert(fr.status == Status::TornTail && fr.records.size() == 3 && fr.valid_bytes == last_start &&
+         "ReplayFile() should stop at the torn tail across chunk boundaries");
+  assert(fr.records[2].size() == 5000 &&
+         "ReplayFile() should reassemble a record spanning many chunks");
   std::remove(path);
   return 0;
 }

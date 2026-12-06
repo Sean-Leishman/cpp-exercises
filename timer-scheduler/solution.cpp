@@ -32,8 +32,13 @@ class SchedulerA {
       fn();
     }
   }
+
  private:
-  struct Timer { Time due; Id id; std::function<void()> fn; };
+  struct Timer {
+    Time due;
+    Id id;
+    std::function<void()> fn;
+  };
   struct Later {
     bool operator()(const Timer& a, const Timer& b) const {
       return std::tie(a.due, a.id) > std::tie(b.due, b.id);  // equal times run in schedule order
@@ -54,20 +59,25 @@ class SchedulerB {
   }
   bool cancel(Id id) {
     auto it = due_.find(id);
-    if (it == due_.end()) return false;  // already ran or cancelled
+    if (it == due_.end()) {
+      return false;  // already ran or cancelled
+    }
     q_.erase({it->second, id});
     due_.erase(it);
     return true;
   }
   void run_due(Time now) {
     while (!q_.empty() && q_.begin()->first.first <= now) {
-      auto node = q_.extract(q_.begin());  // remove BEFORE calling: the callback may cancel or schedule
+      auto node =
+          q_.extract(q_.begin());  // remove BEFORE calling: the callback may cancel or schedule
       due_.erase(node.key().second);
       node.mapped()();
     }
   }
   std::optional<Time> next_due() const {
-    if (q_.empty()) return std::nullopt;
+    if (q_.empty()) {
+      return std::nullopt;
+    }
     return q_.begin()->first.first;
   }
   // Used by the threaded extension: take what's due, run it outside the lock.
@@ -80,10 +90,13 @@ class SchedulerB {
     }
     return out;
   }
-  size_t size() const { return q_.size(); }
+  size_t size() const {
+    return q_.size();
+  }
+
  private:
   std::map<std::pair<Time, Id>, std::function<void()>> q_;  // ordered by (due, id)
-  std::unordered_map<Id, Time> due_;                        // id -> due, to find the entry to cancel
+  std::unordered_map<Id, Time> due_;  // id -> due, to find the entry to cancel
   Id next_ = 0;
 };
 
@@ -94,19 +107,32 @@ class TimerHandle {
  public:
   TimerHandle() = default;
   TimerHandle(std::weak_ptr<SchedulerB> s, Id id) : s_(std::move(s)), id_(id) {}
-  TimerHandle(TimerHandle&& o) noexcept : s_(std::move(o.s_)), id_(o.id_) { o.s_.reset(); }
+  TimerHandle(TimerHandle&& o) noexcept : s_(std::move(o.s_)), id_(o.id_) {
+    o.s_.reset();
+  }
   TimerHandle& operator=(TimerHandle&& o) noexcept {
-    if (this != &o) { cancel(); s_ = std::move(o.s_); id_ = o.id_; o.s_.reset(); }
+    if (this != &o) {
+      cancel();
+      s_ = std::move(o.s_);
+      id_ = o.id_;
+      o.s_.reset();
+    }
     return *this;
   }
   TimerHandle(const TimerHandle&) = delete;  // two handles would cancel the same timer twice
   TimerHandle& operator=(const TimerHandle&) = delete;
-  ~TimerHandle() { cancel(); }
+  ~TimerHandle() {
+    cancel();
+  }
   void cancel() {
-    if (auto s = s_.lock()) s->cancel(id_);  // scheduler already gone: nothing to do
+    if (auto s = s_.lock()) {
+      s->cancel(id_);  // scheduler already gone: nothing to do
+    }
     s_.reset();
   }
-  void release() { s_.reset(); }  // let the timer fire even after the handle is gone
+  void release() {
+    s_.reset();
+  }  // let the timer fire even after the handle is gone
  private:
   std::weak_ptr<SchedulerB> s_;
   Id id_ = 0;
@@ -117,8 +143,13 @@ class SchedulerC {
   [[nodiscard]] TimerHandle schedule(Time due, std::function<void()> fn) {
     return TimerHandle(impl_, impl_->schedule(due, std::move(fn)));
   }
-  void run_due(Time now) { impl_->run_due(now); }
-  size_t size() const { return impl_->size(); }
+  void run_due(Time now) {
+    impl_->run_due(now);
+  }
+  size_t size() const {
+    return impl_->size();
+  }
+
  private:
   std::shared_ptr<SchedulerB> impl_ = std::make_shared<SchedulerB>();
 };
@@ -129,7 +160,10 @@ class ThreadedScheduler {
   using Clock = std::chrono::steady_clock;
   ThreadedScheduler() : worker_([this] { run(); }) {}
   ~ThreadedScheduler() {
-    { std::lock_guard lk(m_); stop_ = true; }
+    {
+      std::lock_guard lk(m_);
+      stop_ = true;
+    }
     cv_.notify_one();
     worker_.join();
   }
@@ -142,10 +176,15 @@ class ThreadedScheduler {
     cv_.notify_one();  // the new timer may be sooner than the one the worker is waiting for
     return id;
   }
-  bool cancel(Id id) { std::lock_guard lk(m_); return s_.cancel(id); }
+  bool cancel(Id id) {
+    std::lock_guard lk(m_);
+    return s_.cancel(id);
+  }
+
  private:
   static Time Now() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch())
+        .count();
   }
   void run() {
     std::unique_lock lk(m_);
@@ -156,8 +195,10 @@ class ThreadedScheduler {
         cv_.wait(lk);
       }
       auto due = s_.take_due(Now());
-      lk.unlock();             // never run user callbacks while holding the lock:
-      for (auto& fn : due) fn();  // a callback that calls schedule() would deadlock
+      lk.unlock();  // never run user callbacks while holding the lock:
+      for (auto& fn : due) {
+        fn();  // a callback that calls schedule() would deadlock
+      }
       lk.lock();
     }
   }
@@ -179,28 +220,36 @@ int main() {
     s.run_due(4);
     assert(ran.empty() && "run_due() should not run timers that are not yet due");
     s.run_due(10);
-    assert((ran == std::vector<int>{2, 1, 3}) && "run_due() should run earliest first, ties in schedule order");
+    assert((ran == std::vector<int>{2, 1, 3}) &&
+           "run_due() should run earliest first, ties in schedule order");
   }
   // Stage B: cancel, and a callback that cancels another and schedules itself again
   {
     SchedulerB s;
     std::vector<int> ran;
     Id b = 0;
-    s.schedule(1, [&] { ran.push_back(1); s.cancel(b); s.schedule(3, [&] { ran.push_back(9); }); });
+    s.schedule(1, [&] {
+      ran.push_back(1);
+      s.cancel(b);
+      s.schedule(3, [&] { ran.push_back(9); });
+    });
     b = s.schedule(2, [&] { ran.push_back(2); });
     Id c = s.schedule(2, [&] { ran.push_back(3); });
     assert(s.cancel(c) && !s.cancel(c) && "cancel() should succeed once and then return false");
     s.run_due(5);
-    assert((ran == std::vector<int>{1, 9}) && "run_due() should honour cancels and schedules made by callbacks");
+    assert((ran == std::vector<int>{1, 9}) &&
+           "run_due() should honour cancels and schedules made by callbacks");
     assert(s.size() == 0 && "size() should be 0 once every timer has run or been cancelled");
   }
   // Stage C: handle cancels on destruction; release() keeps the timer; scheduler can die first
   {
     SchedulerC s;
     int fired = 0;
-    { auto h = s.schedule(1, [&] { ++fired; }); }  // handle dropped: cancelled
+    {
+      auto h = s.schedule(1, [&] { ++fired; });
+    }  // handle dropped: cancelled
     auto keep = s.schedule(1, [&] { ++fired; });
-    auto moved = std::move(keep);                   // ownership moves; still one timer
+    auto moved = std::move(keep);  // ownership moves; still one timer
     s.run_due(1);
     assert(fired == 1 && "~TimerHandle() should cancel; a moved handle should keep its timer");
     auto r = s.schedule(2, [&] { ++fired; });
@@ -210,21 +259,34 @@ int main() {
   }
   {
     TimerHandle outlives;
-    { SchedulerC s; outlives = s.schedule(1, [] {}); }  // scheduler destroyed first
-  }                                                      // handle's destructor is still safe
+    {
+      SchedulerC s;
+      outlives = s.schedule(1, [] {});
+    }  // scheduler destroyed first
+  }  // handle's destructor is still safe
   // Extension
   {
     std::mutex m;
     std::vector<int> order;
     {
       ThreadedScheduler s;
-      s.schedule_in(std::chrono::milliseconds(60), [&] { std::lock_guard lk(m); order.push_back(2); });
-      s.schedule_in(std::chrono::milliseconds(20), [&] { std::lock_guard lk(m); order.push_back(1); });
-      Id x = s.schedule_in(std::chrono::milliseconds(40), [&] { std::lock_guard lk(m); order.push_back(99); });
+      s.schedule_in(std::chrono::milliseconds(60), [&] {
+        std::lock_guard lk(m);
+        order.push_back(2);
+      });
+      s.schedule_in(std::chrono::milliseconds(20), [&] {
+        std::lock_guard lk(m);
+        order.push_back(1);
+      });
+      Id x = s.schedule_in(std::chrono::milliseconds(40), [&] {
+        std::lock_guard lk(m);
+        order.push_back(99);
+      });
       s.cancel(x);
       std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
-    assert((order == std::vector<int>{1, 2}) && "schedule_in() should fire in time order and skip cancelled timers");
+    assert((order == std::vector<int>{1, 2}) &&
+           "schedule_in() should fire in time order and skip cancelled timers");
   }
   return 0;
 }

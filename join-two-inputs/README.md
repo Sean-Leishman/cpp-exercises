@@ -22,24 +22,24 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 #include <string>
 #include <vector>
 
-struct Row { int key; std::string val; };
+struct Row {
+  int key;
+  std::string val;
+};
 struct Joined {
   int key;
   std::string left, right;
   bool operator==(const Joined&) const = default;
 };
 
-// Both inputs are sorted by key. Return one Joined for every pair of rows with equal keys.
-std::vector<Joined> Join(const std::vector<Row>& left, const std::vector<Row>& right) {
-  (void)left; (void)right;
-  return {};  // TODO
-}
+// TODO: write Join(left, right). Both inputs are sorted by key.
+// Return one Joined for every pair of rows with equal keys.
 
-// ---- Tests ----
 int main() {
   std::vector<Row> trades = {{1, "t1"}, {2, "t2"}, {4, "t4"}};
   std::vector<Row> quotes = {{2, "q2"}, {3, "q3"}, {4, "q4"}, {5, "q5"}};
-  assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) && "Join() should return one row per key found in both inputs");
+  assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) &&
+         "Join() should return one row per key found in both inputs");
 }
 ```
 
@@ -51,9 +51,13 @@ int main() {
 **Watch for**
 - Not moving past the nested loop when told the inputs are sorted.
   ```cpp
-  for (const Row& a : left)
-    for (const Row& b : right)      // ✗ O(n×m): ignores that both are sorted
-      if (a.key == b.key) out.push_back({a.key, a.val, b.val});
+  for (const Row& a : left) {
+    for (const Row& b : right) {  // ✗ O(n×m): ignores that both are sorted
+      if (a.key == b.key) {
+        out.push_back({a.key, a.val, b.val});
+      }
+    }
+  }
   ```
 
 **Other solutions that are fine**
@@ -78,7 +82,8 @@ Test to add (the solution calls this `MergeJoin`; here it is `Join`):
 std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
 std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
 auto mj = Join(l, r);
-assert(mj.size() == 2 * 3 + 1 && "Join() should emit every pair of rows with equal keys");  // two 2s x three 2s, plus the 3
+assert(mj.size() == 2 * 3 + 1 &&
+       "Join() should emit every pair of rows with equal keys");  // two 2s x three 2s, plus the 3
 assert(mj.back() == (Joined{3, "d", "w"}) && "Join() should end with the pair for the last key");
 ```
 
@@ -90,18 +95,26 @@ assert(mj.back() == (Joined{3, "d", "w"}) && "Join() should end with the pair fo
 **Watch for**
 - Advancing both pointers after one match: one pair per run of duplicates instead of every pair.
   ```cpp
-  else { out.push_back({l[i].key, l[i].val, r[j].val}); ++i; ++j; }  // ✗ pairs rows 1:1, not every combination
+  else {
+    out.push_back({l[i].key, l[i].val, r[j].val});
+    ++i;
+    ++j;
+  }  // ✗ pairs rows 1:1, not every combination
   ```
 - Advancing only one side and rescanning without resetting the other.
   ```cpp
-  while (j < r.size() && r[j].key == l[i].key)
+  while (j < r.size() && r[j].key == l[i].key) {
     out.push_back({l[i].key, l[i].val, r[j++].val});  // ✗ j not reset for the next duplicate
+  }
   ++i;
   ```
 - An off-by-one at the end of a run.
   ```cpp
-  while (i_end + 1 < l.size() && l[i_end + 1].key == k) ++i_end;  // i_end = last row of run
-  for (size_t a = i; a < i_end; ++a)  // ✗ skips the run's last row
+  while (i_end + 1 < l.size() && l[i_end + 1].key == k) {
+    ++i_end;  // i_end = last row of run
+  }
+  for (size_t a = i; a < i_end; ++a) {  // ✗ skips the run's last row
+  }
   ```
 
 **Ask**
@@ -129,8 +142,11 @@ static std::vector<Joined> Sorted(std::vector<Joined> v) {
 
 std::vector<Row> ls = {{3, "d"}, {2, "c"}, {1, "a"}, {2, "b"}};  // unsorted
 std::vector<Row> rs = {{9, "q"}, {2, "z"}, {3, "w"}, {2, "x"}, {2, "y"}};
-assert(Sorted(HashJoin(ls, rs)) == Sorted(mj) && "HashJoin() should match the merge join result on unsorted inputs");
-assert(Sorted(HashJoin(rs, ls)).size() == mj.size() && "HashJoin() should give the same row count with inputs swapped");  // build side chosen by size
+assert(Sorted(HashJoin(ls, rs)) == Sorted(mj) &&
+       "HashJoin() should match the merge join result on unsorted inputs");
+assert(
+    Sorted(HashJoin(rs, ls)).size() == mj.size() &&
+    "HashJoin() should give the same row count with inputs swapped");  // build side chosen by size
 ```
 
 **If stuck** (smallest nudge first)
@@ -141,8 +157,9 @@ assert(Sorted(HashJoin(rs, ls)).size() == mj.size() && "HashJoin() should give t
 **Watch for**
 - Choosing the build side by size but not swapping `left`/`right` back in the output.
   ```cpp
-  for (const std::string* v : it->second)
+  for (const std::string* v : it->second) {
     out.push_back({row.key, *v, row.val});  // ✗ backwards when the table was built on r
+  }
   ```
 
 **Other solutions that are fine**
@@ -161,7 +178,8 @@ Test to add:
 
 ```cpp
 auto lj = LeftMergeJoin(l, r);
-assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right && "LeftMergeJoin() should keep unmatched left rows with no right value");
+assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right &&
+       "LeftMergeJoin() should keep unmatched left rows with no right value");
 ```
 
 **If stuck** (smallest nudge first)
@@ -172,7 +190,10 @@ assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right && "LeftMergeJoi
 **Watch for**
 - Skipping left rows whose run on the right is empty: that's the inner join again.
   ```cpp
-  if (j == j_end) { i = i_end; continue; }  // ✗ unmatched left rows vanish
+  if (j == j_end) {
+    i = i_end;
+    continue;
+  }  // ✗ unmatched left rows vanish
   ```
 
 **Ask**

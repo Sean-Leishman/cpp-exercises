@@ -1,4 +1,4 @@
-// write_all / read_full: starter file. Code on top, tests in main() below.
+// write_all / read_full. Write your code above main(); the tests are in main() below.
 #include <cassert>
 #include <cerrno>
 #include <functional>
@@ -10,12 +10,8 @@
 // The system call is passed in, so the test can simulate a slow, interruptible device.
 using WriteFn = std::function<ssize_t(int, const void*, size_t)>;
 
-// Write every byte of data to fd. Return an error code if it can't.
-std::error_code WriteAll(int fd, std::string_view data, const WriteFn& write_fn = ::write) {
-  ssize_t n = write_fn(fd, data.data(), data.size());  // TODO: this isn't enough
-  if (n < 0) return {errno, std::generic_category()};
-  return {};
-}
+// TODO: write WriteAll(fd, data, write_fn = ::write): write every byte of data to fd,
+// returning an error code if it can't. Assume ::write may write fewer bytes than asked.
 
 int main() {
   std::string sink;
@@ -24,6 +20,8 @@ int main() {
     sink.append(static_cast<const char*>(p), k);
     return static_cast<ssize_t>(k);
   };
-  assert(!WriteAll(-1, "hello, durable world", slow) && "WriteAll() should succeed despite short writes");
-  assert(sink == "hello, durable world" && "WriteAll() should write every byte despite short writes");
+  assert(!WriteAll(-1, "hello, durable world", slow) &&
+         "WriteAll() should succeed despite short writes");
+  assert(sink == "hello, durable world" &&
+         "WriteAll() should write every byte despite short writes");
 }

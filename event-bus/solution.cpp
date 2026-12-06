@@ -15,10 +15,15 @@
 template <class Event>
 class BusA {
  public:
-  void subscribe(std::function<void(const Event&)> fn) { handlers_.push_back(std::move(fn)); }
-  void publish(const Event& e) {
-    for (auto& h : handlers_) h(e);
+  void subscribe(std::function<void(const Event&)> fn) {
+    handlers_.push_back(std::move(fn));
   }
+  void publish(const Event& e) {
+    for (auto& h : handlers_) {
+      h(e);
+    }
+  }
+
  private:
   std::vector<std::function<void(const Event&)>> handlers_;
 };
@@ -32,19 +37,26 @@ class BusB {
     handlers_.emplace(next_, std::move(fn));
     return next_++;
   }
-  void unsubscribe(Id id) { handlers_.erase(id); }
+  void unsubscribe(Id id) {
+    handlers_.erase(id);
+  }
   void publish(const Event& e) {
     // A handler may unsubscribe itself or others, or subscribe new ones. Looping over
     // handlers_ directly would use invalidated iterators, so loop over a copy of the ids.
     std::vector<Id> ids;
-    for (auto& [id, h] : handlers_) ids.push_back(id);
+    for (auto& [id, h] : handlers_) {
+      ids.push_back(id);
+    }
     for (Id id : ids) {
       auto it = handlers_.find(id);
-      if (it == handlers_.end()) continue;  // removed earlier in this publish: skip it
+      if (it == handlers_.end()) {
+        continue;  // removed earlier in this publish: skip it
+      }
       auto fn = it->second;  // copy: a handler that unsubscribes itself would otherwise
       fn(e);                 // destroy the std::function it is running inside
     }
   }
+
  private:
   std::map<Id, std::function<void(const Event&)>> handlers_;
   Id next_ = 0;
@@ -69,14 +81,23 @@ class Bus {
    public:
     Subscription() = default;
     Subscription(std::weak_ptr<State> s, uint64_t id) : s_(std::move(s)), id_(id) {}
-    Subscription(Subscription&& o) noexcept : s_(std::move(o.s_)), id_(o.id_) { o.s_.reset(); }
+    Subscription(Subscription&& o) noexcept : s_(std::move(o.s_)), id_(o.id_) {
+      o.s_.reset();
+    }
     Subscription& operator=(Subscription&& o) noexcept {
-      if (this != &o) { reset(); s_ = std::move(o.s_); id_ = o.id_; o.s_.reset(); }
+      if (this != &o) {
+        reset();
+        s_ = std::move(o.s_);
+        id_ = o.id_;
+        o.s_.reset();
+      }
       return *this;
     }
     Subscription(const Subscription&) = delete;
     Subscription& operator=(const Subscription&) = delete;
-    ~Subscription() { reset(); }
+    ~Subscription() {
+      reset();
+    }
     void reset() {
       if (auto s = s_.lock()) {
         std::lock_guard lk(s->m);
@@ -86,6 +107,7 @@ class Bus {
       }
       s_.reset();
     }
+
    private:
     std::weak_ptr<State> s_;
     uint64_t id_ = 0;
@@ -101,9 +123,15 @@ class Bus {
   }
   void publish(const Event& e) {
     std::shared_ptr<const Map> snap;
-    { std::lock_guard lk(s_->m); snap = s_->handlers; }
-    for (auto& [id, h] : *snap) (*h)(e);  // no lock held while handlers run
+    {
+      std::lock_guard lk(s_->m);
+      snap = s_->handlers;
+    }
+    for (auto& [id, h] : *snap) {
+      (*h)(e);  // no lock held while handlers run
+    }
   }
+
  private:
   std::shared_ptr<State> s_ = std::make_shared<State>();
 };
@@ -121,12 +149,17 @@ int main() {
     BusB<int> b;
     std::vector<std::string> log;
     BusB<int>::Id self = 0, other = 0;
-    self = b.subscribe([&](int) { log.push_back("self"); b.unsubscribe(self); b.unsubscribe(other); });
+    self = b.subscribe([&](int) {
+      log.push_back("self");
+      b.unsubscribe(self);
+      b.unsubscribe(other);
+    });
     other = b.subscribe([&](int) { log.push_back("other"); });
     b.subscribe([&](int) { log.push_back("third"); });
     b.publish(1);
     b.publish(2);
-    assert((log == std::vector<std::string>{"self", "third", "third"}) && "unsubscribe() during publish() should skip removed handlers");
+    assert((log == std::vector<std::string>{"self", "third", "third"}) &&
+           "unsubscribe() during publish() should skip removed handlers");
   }
   {
     Bus<std::string> b;
@@ -136,24 +169,31 @@ int main() {
       b.publish("a");
     }  // subscription dropped
     b.publish("b");
-    assert((got == std::vector<std::string>{"a"}) && "dropping the Subscription should unsubscribe its handler");
+    assert((got == std::vector<std::string>{"a"}) &&
+           "dropping the Subscription should unsubscribe its handler");
 
     Bus<std::string>::Subscription outlives;
-    { Bus<std::string> tmp; outlives = tmp.subscribe([](const std::string&) {}); }
+    {
+      Bus<std::string> tmp;
+      outlives = tmp.subscribe([](const std::string&) {});
+    }
   }  // bus destroyed first; subscription's destructor is still safe
   {
     Bus<int> b;
     std::atomic<long> total{0};
     auto keep = b.subscribe([&](int x) { total += x; });
     std::vector<std::thread> ts;
-    for (int t = 0; t < 4; ++t)
+    for (int t = 0; t < 4; ++t) {
       ts.emplace_back([&] {
         for (int i = 0; i < 1000; ++i) {
           b.publish(1);
           auto temp = b.subscribe([](int) {});  // subscribe and unsubscribe while others publish
         }
       });
-    for (auto& t : ts) t.join();
+    }
+    for (auto& t : ts) {
+      t.join();
+    }
     assert(total == 4000 && "publish() should reach the handler once per call across threads");
   }
   return 0;

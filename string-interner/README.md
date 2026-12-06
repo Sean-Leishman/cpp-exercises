@@ -25,23 +25,20 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 #include <string>
 #include <string_view>
 
-using Id = uint32_t;
+// TODO: write a class Interner.
+// intern(s) gives each distinct string a small number; the same string always gets the same
+// number. name(id) turns the number back into the string.
 
-// Gives each distinct string a small number. The same string always gets the same
-// number, and the number can be turned back into the string.
-class Interner {
- public:
-  Id intern(std::string_view s) { (void)s; return 0; }    // TODO
-  std::string_view name(Id id) const { (void)id; return {}; }  // TODO
-};
-
-// ---- Tests ----
 int main() {
   Interner in;
   auto a = in.intern("AAPL"), m = in.intern("MSFT");
-  assert(a != m && in.intern("AAPL") == a && "intern() should give distinct ids and the same id for a repeat");
-  for (int i = 0; i < 1000; ++i) in.intern("S" + std::to_string(i));
-  assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" && "name() should still return the original strings after growth");
+  assert(a != m && in.intern("AAPL") == a &&
+         "intern() should give distinct ids and the same id for a repeat");
+  for (int i = 0; i < 1000; ++i) {
+    in.intern("S" + std::to_string(i));
+  }
+  assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" &&
+         "name() should still return the original strings after growth");
 }
 ```
 
@@ -74,7 +71,7 @@ int main() {
 
 > What does each call to `intern` cost, even when the string is already known? Store each string once, and don't allocate when looking up a string you've seen before.
 
-A common first attempt keys the map by views into a `std::vector<std::string>`. If that's what comes back, show it and ask: *"This passes a test with long names. Is it correct?"* Build with `-fsanitize=address` to see it fail.
+A common first attempt keys the map by views into a `std::vector<std::string>`. If that's what comes back, show it and ask: *"This passes a test with long names. Is it correct?"* The test below crashes it in a normal build: re-interning reads the dangling views.
 
 Test to add (more strings, so the storage grows, and a lookup from a `std::string`):
 
@@ -83,22 +80,31 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
   Interner in;
   auto a = in.intern("apple"), b = in.intern("banana");
   std::string s = "apple";
-  assert(in.intern(s) == a && a != b && "intern() should give distinct ids and the same id for a repeat");
-  for (int i = 0; i < 5000; ++i) in.intern("k" + std::to_string(i));  // force growth
-  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42") && "name() and intern() should stay stable after growth");
+  assert(in.intern(s) == a && a != b &&
+         "intern() should give distinct ids and the same id for a repeat");
+  std::vector<decltype(a)> ids;
+  for (int i = 0; i < 5000; ++i) {
+    ids.push_back(in.intern("k" + std::to_string(i)));  // force growth
+  }
+  for (int i = 0; i < 5000; ++i) {
+    assert(in.intern("k" + std::to_string(i)) == ids[i] &&
+           "intern() should find every string again after growth");
+  }
+  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42") &&
+         "name() and intern() should stay stable after growth");
 }
 ```
 
 **If stuck** (smallest nudge first)
 - *When a `std::vector<std::string>` grows, where do a short string's characters go?*
 - Keep each string in storage whose elements never move, and key the map by views into it.
-- A `std::deque<std::string>`: `find` with the `string_view` first; only on a miss `emplace_back` and insert a view of the stored copy.
+- Storage that never moves: a `std::deque<std::string>`, a `std::vector<std::unique_ptr<std::string>>`, or the map's own keys. `find` with the `string_view` first; only on a miss store the string and insert a view of the stored copy.
 
 **Watch for**
-- Views into a `std::vector<std::string>`: growth moves short strings' characters (up to 15 in libstdc++), so the views dangle; ASan reports heap-use-after-free.
+- Views into a `std::vector<std::string>`: growth moves short strings' characters (up to 15 in libstdc++), so the views dangle; the step 2 test segfaults (ASan calls it heap-use-after-free).
   ```cpp
-  names_.emplace_back(s);                // names_ is a std::vector<std::string>
-  ids_.emplace(names_.back(), id);       // ✗ view dangles when names_ grows
+  names_.emplace_back(s);           // names_ is a std::vector<std::string>
+  ids_.emplace(names_.back(), id);  // ✗ view dangles when names_ grows
   ```
 - Building a `std::string` before the lookup, so every hit still allocates.
   ```cpp
@@ -106,14 +112,16 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
   ```
 
 **Other solutions that are fine**
-- `std::vector<std::unique_ptr<std::string>>`: the strings themselves never move.
+- `std::vector<std::unique_ptr<std::string>>`: the strings themselves never move; one extra allocation per string.
+- Let the map own the strings: `unordered_map<std::string, Id>` (with a transparent hash) plus `std::vector<const std::string*>` pointing at its keys for `name()`. Map nodes never move, even on rehash. One copy, no deque.
+- `std::list<std::string>`: nodes never move; two pointers of overhead per string.
 - `reserve()` up front: works only when the number of symbols is known in advance.
 - `unordered_map<std::string, Id>` with a transparent hash: C++20 heterogeneous lookup by `string_view`, no allocation on a hit.
 
 **Ask**
 - *This passes a test with long names. Is it correct?* No: vector growth moves the strings, and short strings carry their characters with them, so the views dangle.
 - *Why do long names survive the vector growing?* Moving a long string moves only its heap pointer, so the characters stay put. That difference is why the bug hides in tests.
-- *How long is the `string_view` from `name()` valid?* As long as the interner lives, because the deque (or the arena) never moves or frees its strings. That promise belongs in the comment above `name()`.
+- *How long is the `string_view` from `name()` valid?* As long as the interner lives, because the storage (deque, owned pointers, map keys or arena) never moves or frees its strings. That promise belongs in the comment above `name()`.
 
 ### Step 3: one arena of characters
 
@@ -126,8 +134,11 @@ Test to add (one very large string, then enough small ones to fill several block
   Interner c;
   std::string big(40000, 'x');
   auto id = c.intern(big);
-  for (int i = 0; i < 20000; ++i) c.intern("w" + std::to_string(i));
-  assert(c.name(id) == big && c.intern(big) == id && "name() should still return a large string after many interns");
+  for (int i = 0; i < 20000; ++i) {
+    c.intern("w" + std::to_string(i));
+  }
+  assert(c.name(id) == big && c.intern(big) == id &&
+         "name() should still return a large string after many interns");
 }
 ```
 
@@ -145,7 +156,10 @@ Test to add (one very large string, then enough small ones to fill several block
   ```
 - A very large string (the test uses 40,000 characters) with no path of its own: it overruns small blocks or wastes most of one.
   ```cpp
-  if (used_ + s.size() > kBlock) { blocks_.push_back(std::make_unique<char[]>(kBlock)); used_ = 0; }
+  if (used_ + s.size() > kBlock) {
+    blocks_.push_back(std::make_unique<char[]>(kBlock));
+    used_ = 0;
+  }
   std::memcpy(blocks_.back().get() + used_, s.data(), s.size());  // ✗ overruns when s.size() > kBlock
   ```
 
@@ -154,7 +168,9 @@ Test to add (one very large string, then enough small ones to fill several block
 
 ### Extra: many threads, mostly lookups
 
-Many threads, mostly hits (in the solution, tested with 4 threads that must all see the same ids).
+> Now many threads call `intern()` and `name()` at the same time, and almost every call is for a string that's already interned. Make it safe, and keep lookups fast.
+
+If they reach for a lock straight away, follow up: *"Most calls are lookups. Do two lookups need to wait for each other?"*
 
 Test to add:
 
@@ -166,13 +182,21 @@ Test to add:
   Interner in;
   std::vector<std::thread> ts;
   std::vector<std::vector<decltype(in.intern(""))>> got(4);
-  for (int t = 0; t < 4; ++t)
+  for (int t = 0; t < 4; ++t) {
     ts.emplace_back([&, t] {
-      for (int i = 0; i < 2000; ++i) got[t].push_back(in.intern("s" + std::to_string(i % 500)));
+      for (int i = 0; i < 2000; ++i) {
+        got[t].push_back(in.intern("s" + std::to_string(i % 500)));
+      }
     });
-  for (auto& th : ts) th.join();
-  for (int t = 1; t < 4; ++t) assert(got[t] == got[0] && "intern() should give every thread the same ids");
-  assert(in.name(got[0][7]) == "s7" && "name() should return the string interned under concurrency");
+  }
+  for (auto& th : ts) {
+    th.join();
+  }
+  for (int t = 1; t < 4; ++t) {
+    assert(got[t] == got[0] && "intern() should give every thread the same ids");
+  }
+  assert(in.name(got[0][7]) == "s7" &&
+         "name() should return the string interned under concurrency");
 }
 ```
 
@@ -187,16 +211,26 @@ Test to add:
   std::unique_lock lk(m_);
   const std::string& stored = names_.emplace_back(s);  // ✗ no second find: duplicate ids
   ```
+- Locking in `name()`, which is `const`, without making the mutex `mutable`: it won't compile, and the "fix" is often worse.
+  ```cpp
+  std::string_view name(Id id) const {
+    std::shared_lock lk(m_);  // ✗ m_ is const here: declare it `mutable std::shared_mutex m_;`
+  ```
+  ```cpp
+  std::string_view name(Id id) {  // ✗ dropped const to make it compile
+  ```
 
 **Other solutions that are fine**
-- A plain `std::mutex`: simpler and correct, but every lookup takes turns.
+- A plain `std::mutex`: simpler and correct, and one lock covers find and insert, so no second lookup. Every lookup takes turns, though.
 - A sharded set of plain mutexes: can beat a `shared_mutex` under heavy contention, whose counter is one cache line every reader writes; measure first.
 - A read-mostly copy-on-write snapshot: can be faster for very short critical sections under heavy contention.
 
 **Ask**
 - *Why check twice?* Between releasing the shared lock and taking the exclusive one, another thread may have interned the same string. Without the second check one string gets two ids.
 - *Why not upgrade the shared lock in place?* Two readers trying to upgrade would wait for each other forever, so release and re-take, and that gap is why the second check exists.
-- *Is the `string_view` from `name()` still safe after unlocking?* Yes: deque elements never move.
+- *Is the `string_view` from `name()` still safe after unlocking?* Yes: the stored strings never move.
+- *`name()` is `const` but locks the mutex. How does that compile?* The mutex is `mutable`. Locking changes the mutex, not the interner's observable state. And `const` methods are expected to be safe to call from many threads at once, which is exactly what the lock provides.
+- *Why a `shared_mutex` and not a `std::mutex`?* Almost every call is a lookup, and with a `shared_mutex` lookups run side by side. But each lock costs more (every reader updates one shared counter), so for very short lookups a plain mutex can be as fast. It's a choice to measure, not a default.
 
 ### Extra: a `Symbol` type
 
@@ -217,7 +251,9 @@ Not in the solution file.
   ```
 - Leaving the table pointer out of the comparison, so symbols from two tables can compare equal.
   ```cpp
-  bool operator==(const Symbol& o) const { return id_ == o.id_; }  // ✗ ignores table_
+  bool operator==(const Symbol& o) const {
+    return id_ == o.id_;
+  }  // ✗ ignores table_
   ```
 
 **Other solutions that are fine**
@@ -232,7 +268,7 @@ Not in the solution file.
 
 ## 3. Solution
 
-[`solution.cpp`](solution.cpp): one class per step (`InternerA`, `InternerB`, `InternerC`) plus the extra (`InternerConcurrent`) and the broken version (`InternerBroken`), all tested in its `main()`. In your file they're all `Interner`. Run the broken one under AddressSanitizer with `clang++ -std=c++20 -fsanitize=address solution.cpp && ./a.out trap`.
+[`solution.cpp`](solution.cpp): one class per step (`InternerA`, `InternerB`, `InternerC`) plus the extra (`InternerConcurrent`) and the broken version (`InternerBroken`), all tested in its `main()`. In your file they're all `Interner`. Run the broken one with `clang++ -std=c++20 solution.cpp && ./a.out trap`: it segfaults in a normal build. Add `-fsanitize=address` to see the use-after-free named.
 
 - **Step 1:** `unordered_map<std::string, Id>` plus `vector<std::string>`; works, but allocates per lookup and stores every name twice.
 - **Step 2:** each string stored once in a `std::deque`, which never moves it; the map is keyed by `string_view`s into it.

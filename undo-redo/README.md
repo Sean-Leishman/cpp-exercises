@@ -21,18 +21,11 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 #include <cassert>
 #include <string>
 
-class Editor {
- public:
-  void insert(size_t pos, const std::string& s) { text_.insert(pos, s); }
-  void erase(size_t pos, size_t len) { text_.erase(pos, len); }
-  bool undo() { return false; }  // TODO: reverse the last edit; false if there's nothing to undo
-  bool redo() { return false; }  // TODO: re-apply the last undone edit
-  const std::string& text() const { return text_; }
- private:
-  std::string text_;
-};
+// TODO: write a class Editor holding a string.
+// insert(pos, s) and erase(pos, len) edit it; text() returns it.
+// undo() reverses the last edit and redo() re-applies the last undone one;
+// both return false when there's nothing to do.
 
-// ---- Tests ----
 int main() {
   Editor ed;
   ed.insert(0, "hello");
@@ -48,9 +41,10 @@ int main() {
 Once that passes, add these lines to the end of the same test:
 
 ```cpp
-ed.insert(0, ">");                      // a new edit clears redo
+ed.insert(0, ">");  // a new edit clears redo
 assert(!ed.redo() && ed.text() == ">hello world" && "insert() should clear the redo history");
-while (ed.undo()) {}
+while (ed.undo()) {
+}
 assert(ed.text().empty() && !ed.undo() && "undo() should return false once all edits are undone");
 ```
 
@@ -101,13 +95,21 @@ Test to add:
 ```cpp
 {
   Editor ed;
-  for (char c : std::string("hello")) ed.insert(ed.text().size(), std::string(1, c));  // typing
+  for (char c : std::string("hello")) {
+    ed.insert(ed.text().size(), std::string(1, c));  // typing
+  }
   ed.insert(ed.text().size(), " ");
-  for (char c : std::string("you")) ed.insert(ed.text().size(), std::string(1, c));
-  assert(ed.text() == "hello you" && ed.history() == 3 && "insert() should merge consecutive typing into one history step");  // "hello", " ", "you"
-  assert(ed.undo() && ed.text() == "hello " && "undo() should revert a merged run of typing as one step");
-  assert(ed.undo() && ed.undo() && ed.text().empty() && "undo() should revert each merged step back to empty text");
-  assert(ed.redo() && ed.text() == "hello" && "redo() should reapply a merged run of typing as one step");
+  for (char c : std::string("you")) {
+    ed.insert(ed.text().size(), std::string(1, c));
+  }
+  assert(ed.text() == "hello you" && ed.history() == 3 &&
+         "insert() should merge consecutive typing into one history step");  // "hello", " ", "you"
+  assert(ed.undo() && ed.text() == "hello " &&
+         "undo() should revert a merged run of typing as one step");
+  assert(ed.undo() && ed.undo() && ed.text().empty() &&
+         "undo() should revert each merged step back to empty text");
+  assert(ed.redo() && ed.text() == "hello" &&
+         "redo() should reapply a merged run of typing as one step");
   ed.erase(0, 1);
   assert(ed.text() == "ello" && !ed.redo() && "erase() should apply and clear the redo history");
   assert(ed.undo() && ed.text() == "hello" && "undo() should revert the most recent edit");
@@ -147,9 +149,13 @@ Test to add:
 ```cpp
 {
   Editor ed(2);  // history capped at 2 steps
-  ed.insert(0, "a"); ed.insert(0, "b"); ed.insert(0, "c");  // each at the front: no merging
-  assert(ed.text() == "cba" && ed.history() == 2 && "history() should be capped at the configured limit");
-  assert(ed.undo() && ed.undo() && !ed.undo() && ed.text() == "a" && "undo() should stop once the oldest step was dropped by the cap");
+  ed.insert(0, "a");
+  ed.insert(0, "b");
+  ed.insert(0, "c");  // each at the front: no merging
+  assert(ed.text() == "cba" && ed.history() == 2 &&
+         "history() should be capped at the configured limit");
+  assert(ed.undo() && ed.undo() && !ed.undo() && ed.text() == "a" &&
+         "undo() should stop once the oldest step was dropped by the cap");
 }
 ```
 

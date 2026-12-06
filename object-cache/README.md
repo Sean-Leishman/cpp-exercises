@@ -23,25 +23,21 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 #include <memory>
 #include <string>
 
-// Loading is expensive (think: parse a file). Many parts of the program ask for
-// the same key and only read the result.
-class Cache {
- public:
-  using Loader = std::function<std::string(const std::string&)>;
-  std::shared_ptr<const std::string> get(const std::string& key, const Loader& load) {
-    (void)key;
-    return std::make_shared<const std::string>(load(key));  // TODO: don't load twice
-  }
-};
+// TODO: write a class Cache with get(key, load).
+// Loading is expensive (think: parse a file). Many parts of the program ask for the same key
+// and only read the result: load each key once and hand everyone the same object.
 
-// ---- Tests ----
 int main() {
   int loads = 0;
-  auto load = [&](const std::string& k) { ++loads; return "data:" + k; };
+  auto load = [&](const std::string& k) {
+    ++loads;
+    return "data:" + k;
+  };
   Cache c;
   auto a = c.get("x", load);
   auto b = c.get("x", load);
-  assert(*a == "data:x" && a == b && loads == 1 && "get() should return the same object for a key and load it once");
+  assert(*a == "data:x" && a == b && loads == 1 &&
+         "get() should return the same object for a key and load it once");
 }
 ```
 
@@ -55,7 +51,9 @@ int main() {
   ```cpp
   const std::string& get(const std::string& key, const Loader& load) {
     auto it = m_.find(key);
-    if (it == m_.end()) it = m_.emplace(key, load(key)).first;
+    if (it == m_.end()) {
+      it = m_.emplace(key, load(key)).first;
+    }
     return it->second;  // ✗ dangles once the entry is erased
   ```
 - Returning `V` by value: copies the expensive object on every call.
@@ -86,10 +84,12 @@ loads = 0;
   {
     auto a = c.get("x", load);
     auto b = c.get("x", load);
-    assert(a.get() == b.get() && loads == 1 && "get() should share one object while a caller still holds it");
+    assert(a.get() == b.get() && loads == 1 &&
+           "get() should share one object while a caller still holds it");
   }
-  auto again = c.get("x", load);               // everyone let go: loaded again
-  assert(loads == 2 && *again == "data:x" && c.entries() == 1 && "get() should reload once every holder has released the object");
+  auto again = c.get("x", load);  // everyone let go: loaded again
+  assert(loads == 2 && *again == "data:x" && c.entries() == 1 &&
+         "get() should reload once every holder has released the object");
 }
 ```
 
@@ -134,10 +134,16 @@ Tests to add (the solution's class is `ConcurrentCache<std::string, std::string>
   };
   std::vector<std::shared_ptr<const std::string>> got(8);
   std::vector<std::thread> ts;
-  for (int i = 0; i < 8; ++i) ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
-  for (auto& t : ts) t.join();
+  for (int i = 0; i < 8; ++i) {
+    ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
+  }
+  for (auto& t : ts) {
+    t.join();
+  }
   assert(n == 1 && "get() should run the loader once for concurrent callers of a key");
-  for (auto& g : got) assert(g.get() == got[0].get() && "get() should hand every concurrent caller the same object");
+  for (auto& g : got) {
+    assert(g.get() == got[0].get() && "get() should hand every concurrent caller the same object");
+  }
 
   std::atomic<int> attempts{0};
   auto failing = [&](const std::string&) -> std::string {
@@ -147,9 +153,18 @@ Tests to add (the solution's class is `ConcurrentCache<std::string, std::string>
   };
   std::atomic<int> errors{0};
   ts.clear();
-  for (int i = 0; i < 4; ++i)
-    ts.emplace_back([&] { try { c.get("bad", failing); } catch (const std::runtime_error&) { ++errors; } });
-  for (auto& t : ts) t.join();
+  for (int i = 0; i < 4; ++i) {
+    ts.emplace_back([&] {
+      try {
+        c.get("bad", failing);
+      } catch (const std::runtime_error&) {
+        ++errors;
+      }
+    });
+  }
+  for (auto& t : ts) {
+    t.join();
+  }
   assert(errors == 4 && "get() should rethrow the loader's error to every waiting caller");
   assert(*c.get("bad", load) == "data:bad" && "get() should retry the load after a failed attempt");
 }
@@ -168,7 +183,7 @@ Tests to add (the solution's class is `ConcurrentCache<std::string, std::string>
   ```
 - Unlocking while loading with no marker: two threads that miss the same key both load it.
   ```cpp
-  lk.unlock();                                 // ✗ no marker: the next miss loads too
+  lk.unlock();  // ✗ no marker: the next miss loads too
   Ptr v = std::make_shared<const V>(load(k));
   lk.lock();
   ready_[k] = v;

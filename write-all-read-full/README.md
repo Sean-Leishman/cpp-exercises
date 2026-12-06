@@ -30,14 +30,9 @@ The system call is passed in as a function, so tests can simulate short writes a
 // The system call is passed in, so the test can simulate a slow, interruptible device.
 using WriteFn = std::function<ssize_t(int, const void*, size_t)>;
 
-// Write every byte of data to fd. Return an error code if it can't.
-std::error_code WriteAll(int fd, std::string_view data, const WriteFn& write_fn = ::write) {
-  ssize_t n = write_fn(fd, data.data(), data.size());  // TODO: this isn't enough
-  if (n < 0) return {errno, std::generic_category()};
-  return {};
-}
+// TODO: write WriteAll(fd, data, write_fn = ::write): write every byte of data to fd,
+// returning an error code if it can't. Assume ::write may write fewer bytes than asked.
 
-// ---- Tests ----
 int main() {
   std::string sink;
   WriteFn slow = [&](int, const void* p, size_t n) -> ssize_t {  // writes at most 3 bytes per call
@@ -45,8 +40,10 @@ int main() {
     sink.append(static_cast<const char*>(p), k);
     return static_cast<ssize_t>(k);
   };
-  assert(!WriteAll(-1, "hello, durable world", slow) && "WriteAll() should succeed despite short writes");
-  assert(sink == "hello, durable world" && "WriteAll() should write every byte despite short writes");
+  assert(!WriteAll(-1, "hello, durable world", slow) &&
+         "WriteAll() should succeed despite short writes");
+  assert(sink == "hello, durable world" &&
+         "WriteAll() should write every byte despite short writes");
 }
 ```
 
@@ -59,13 +56,16 @@ int main() {
 - A single `write()` call.
   ```cpp
   ssize_t n = write_fn(fd, data.data(), data.size());  // ✗ one call; the rest is dropped
-  if (n < 0) return {errno, std::generic_category()};
+  if (n < 0) {
+    return {errno, std::generic_category()};
+  }
   return {};
   ```
 - Treating a short write as an error.
   ```cpp
-  if (n < static_cast<ssize_t>(data.size()))
+  if (n < static_cast<ssize_t>(data.size())) {
     return std::make_error_code(std::errc::io_error);  // ✗ a short write isn't a failure
+  }
   ```
 
 **Ask**
@@ -92,14 +92,22 @@ Tests to add:
   std::string sink;
   int call = 0;
   WriteFn flaky = [&](int, const void* p, size_t n) -> ssize_t {
-    if (++call % 2 == 0) { errno = EINTR; return -1; }
+    if (++call % 2 == 0) {
+      errno = EINTR;
+      return -1;
+    }
     size_t k = std::min<size_t>(n, 3);
     sink.append(static_cast<const char*>(p), k);
     return static_cast<ssize_t>(k);
   };
-  assert(!WriteAll(-1, "hello, durable world", flaky) && sink == "hello, durable world" && "WriteAll() should write every byte despite short writes and EINTR");
-  WriteFn broken = [](int, const void*, size_t) -> ssize_t { errno = ENOSPC; return -1; };
-  assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device && "WriteAll() should report a failed write's errno");
+  assert(!WriteAll(-1, "hello, durable world", flaky) && sink == "hello, durable world" &&
+         "WriteAll() should write every byte despite short writes and EINTR");
+  WriteFn broken = [](int, const void*, size_t) -> ssize_t {
+    errno = ENOSPC;
+    return -1;
+  };
+  assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device &&
+         "WriteAll() should report a failed write's errno");
 }
 {
   std::string src = "0123456789";
@@ -111,8 +119,10 @@ Tests to add:
     return static_cast<ssize_t>(k);
   };
   std::string got;
-  assert(!ReadFull(-1, got, 8, trickle) && got == "01234567" && "ReadFull() should keep reading until n bytes arrive");
-  assert(!ReadFull(-1, got, 8, trickle) && got == "89" && "ReadFull() should return a short read at end of file, not an error");
+  assert(!ReadFull(-1, got, 8, trickle) && got == "01234567" &&
+         "ReadFull() should keep reading until n bytes arrive");
+  assert(!ReadFull(-1, got, 8, trickle) && got == "89" &&
+         "ReadFull() should return a short read at end of file, not an error");
 }
 ```
 
@@ -124,13 +134,20 @@ Tests to add:
 **Watch for**
 - Retrying every error forever: `EINTR` is the only one to retry here.
   ```cpp
-  if (n < 0) continue;  // ✗ ENOSPC loops forever
+  if (n < 0) {
+    continue;  // ✗ ENOSPC loops forever
+  }
   ```
 - A read loop that spins on `0` at end of file.
   ```cpp
   while (got < want) {
     ssize_t n = read_fn(fd, out.data() + got, want - got);
-    if (n < 0) { if (errno == EINTR) continue; return {errno, std::generic_category()}; }
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return {errno, std::generic_category()};
+    }
     got += n;  // ✗ n == 0 at end of file: never exits
   ```
 - Losing `errno` by calling something else before reading it.
@@ -156,7 +173,8 @@ class File {  // move-only; closes in its destructor
   std::error_code Sync();
   std::error_code Close();  // reports the error from close()
 };
-std::error_code WriteFileAtomically(const std::string& dir, const std::string& name, std::string_view data);
+std::error_code WriteFileAtomically(const std::string& dir, const std::string& name,
+                                    std::string_view data);
 ```
 
 Test to add:
@@ -168,15 +186,19 @@ Test to add:
 {  // real files
   char dir_template[] = "/tmp/writeall_test_XXXXXX";
   std::string dir = ::mkdtemp(dir_template);
-  assert(!WriteFileAtomically(dir, "config", "v1") && "WriteFileAtomically() should create a new file");
-  assert(!WriteFileAtomically(dir, "config", "version two") && "WriteFileAtomically() should replace an existing file");
+  assert(!WriteFileAtomically(dir, "config", "v1") &&
+         "WriteFileAtomically() should create a new file");
+  assert(!WriteFileAtomically(dir, "config", "version two") &&
+         "WriteFileAtomically() should replace an existing file");
   std::error_code ec;
   File f = File::Open(dir + "/config", O_RDONLY, ec);
   assert(!ec && f && "File::Open() should open the written file");
   std::string got;
-  assert(!ReadFull(f.fd(), got, 100) && got == "version two" && "ReadFull() should read back the replaced contents");
+  assert(!ReadFull(f.fd(), got, 100) && got == "version two" &&
+         "ReadFull() should read back the replaced contents");
   File moved = std::move(f);
-  assert(!f && moved && !moved.Close() && !moved && "moving a File should transfer the fd, and Close() should release it");
+  assert(!f && moved && !moved.Close() && !moved &&
+         "moving a File should transfer the fd, and Close() should release it");
   ::unlink((dir + "/config").c_str());
   ::rmdir(dir.c_str());
 }
@@ -190,17 +212,25 @@ Test to add:
 **Watch for**
 - Believing `write()` returning means the data is on disk.
   ```cpp
-  if ((ec = f.Write(data)) || (ec = f.Close())) return ec;  // ✗ no Sync(): still in page cache
+  if ((ec = f.Write(data)) || (ec = f.Close())) {
+    return ec;  // ✗ no Sync(): still in page cache
+  }
   ::rename(tmp.c_str(), final_path.c_str());
   ```
 - A copyable `File`: two objects end up closing the same fd.
   ```cpp
-  ~File() { if (fd_ >= 0) ::close(fd_); }  // copy not deleted
+  ~File() {
+    if (fd_ >= 0) {
+      ::close(fd_);
+    }
+  }               // copy not deleted
   File copy = f;  // ✗ compiles; both destructors close fd_
   ```
 - Skipping the directory `fsync`, so the rename itself may not survive a crash.
   ```cpp
-  if (::rename(tmp.c_str(), final_path.c_str()) != 0) return {errno, std::generic_category()};
+  if (::rename(tmp.c_str(), final_path.c_str()) != 0) {
+    return {errno, std::generic_category()};
+  }
   return {};  // ✗ directory not fsynced: rename may be lost
   ```
 

@@ -23,23 +23,11 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 #include <functional>
 #include <vector>
 
-using Time = int64_t;  // milliseconds; tests pass "now" explicitly, no real clock
-using Id = uint64_t;
+// TODO: write a class Scheduler.
+// schedule(due, fn) runs fn once, at or after time `due`, and returns an id for the timer.
+// run_due(now) runs every timer whose due time is <= now, earliest first.
+// Times are milliseconds passed in by the tests; there is no real clock.
 
-class Scheduler {
- public:
-  // Run fn once, at or after time `due`. Returns an id for the timer.
-  Id schedule(Time due, std::function<void()> fn) {
-    (void)due; (void)fn;
-    return 0;  // TODO
-  }
-  // Run every timer whose due time is <= now, earliest first.
-  void run_due(Time now) {
-    (void)now;  // TODO
-  }
-};
-
-// ---- Tests ----
 int main() {
   Scheduler s;
   std::vector<int> ran;
@@ -49,7 +37,8 @@ int main() {
   s.run_due(4);
   assert(ran.empty() && "run_due() should not run timers that are not yet due");
   s.run_due(10);
-  assert((ran == std::vector<int>{2, 1, 3}) && "run_due() should run earliest first, ties in schedule order");
+  assert((ran == std::vector<int>{2, 1, 3}) &&
+         "run_due() should run earliest first, ties in schedule order");
 }
 ```
 
@@ -100,12 +89,17 @@ Test to add:
   Scheduler s;
   std::vector<int> ran;
   Id b = 0;
-  s.schedule(1, [&] { ran.push_back(1); s.cancel(b); s.schedule(3, [&] { ran.push_back(9); }); });
+  s.schedule(1, [&] {
+    ran.push_back(1);
+    s.cancel(b);
+    s.schedule(3, [&] { ran.push_back(9); });
+  });
   b = s.schedule(2, [&] { ran.push_back(2); });
   Id c = s.schedule(2, [&] { ran.push_back(3); });
   assert(s.cancel(c) && !s.cancel(c) && "cancel() should succeed once and then return false");
   s.run_due(5);
-  assert((ran == std::vector<int>{1, 9}) && "run_due() should honour cancels and schedules made by callbacks");
+  assert((ran == std::vector<int>{1, 9}) &&
+         "run_due() should honour cancels and schedules made by callbacks");
   assert(s.size() == 0 && "size() should be 0 once every timer has run or been cancelled");
 }
 ```
@@ -119,8 +113,9 @@ Test to add:
 - Iterating the container while calling callbacks: a callback that cancels the next timer invalidates the loop's iterator.
   ```cpp
   auto next = std::next(it);
-  it->second();             // ✗ cancel() of next timer leaves `next` dangling
-  q_.erase(it); it = next;
+  it->second();  // ✗ cancel() of next timer leaves `next` dangling
+  q_.erase(it);
+  it = next;
   ```
 
 **Other solutions that are fine**
@@ -148,9 +143,11 @@ Tests to add:
 {  // handle cancels on destruction; release() keeps the timer
   Scheduler s;
   int fired = 0;
-  { auto h = s.schedule(1, [&] { ++fired; }); }  // handle dropped: cancelled
+  {
+    auto h = s.schedule(1, [&] { ++fired; });
+  }  // handle dropped: cancelled
   auto keep = s.schedule(1, [&] { ++fired; });
-  auto moved = std::move(keep);                   // ownership moves; still one timer
+  auto moved = std::move(keep);  // ownership moves; still one timer
   s.run_due(1);
   assert(fired == 1 && "~TimerHandle() should cancel; a moved handle should keep its timer");
   auto r = s.schedule(2, [&] { ++fired; });
@@ -160,8 +157,11 @@ Tests to add:
 }
 {  // the scheduler can die first
   TimerHandle outlives;
-  { Scheduler s; outlives = s.schedule(1, [] {}); }  // scheduler destroyed first
-}                                                     // handle's destructor is still safe
+  {
+    Scheduler s;
+    outlives = s.schedule(1, [] {});
+  }  // scheduler destroyed first
+}  // handle's destructor is still safe
 ```
 
 **If stuck** (smallest nudge first)
@@ -172,13 +172,16 @@ Tests to add:
 **Watch for**
 - A copyable handle: two copies cancel the same timer twice.
   ```cpp
-  ~TimerHandle() { cancel(); }  // copy constructor not deleted
-  auto copy = h;                // ✗ compiles: two owners of one timer
+  ~TimerHandle() {
+    cancel();
+  }               // copy constructor not deleted
+  auto copy = h;  // ✗ compiles: two owners of one timer
   ```
 - A move assignment that drops the timer the handle already owned without cancelling it.
   ```cpp
   TimerHandle& operator=(TimerHandle&& o) noexcept {
-    s_ = std::move(o.s_); id_ = o.id_;  // ✗ old timer never cancelled
+    s_ = std::move(o.s_);
+    id_ = o.id_;  // ✗ old timer never cancelled
     return *this;
   }
   ```
@@ -209,7 +212,9 @@ In the solution.
 - Holding the lock while running callbacks: a callback that calls `schedule()` deadlocks.
   ```cpp
   std::unique_lock lk(m_);
-  for (auto& fn : s_.take_due(Now())) fn();  // ✗ fn calling schedule_in() deadlocks
+  for (auto& fn : s_.take_due(Now())) {
+    fn();  // ✗ fn calling schedule_in() deadlocks
+  }
   ```
 - A `std::thread` member declared before what it uses: make it the last member so it starts after them.
   ```cpp
@@ -242,7 +247,8 @@ Tested in [`extra_args.cpp`](extra_args.cpp).
   ```
 - `std::move` instead of `std::forward`, which steals from the caller's named variables.
   ```cpp
-  return add(due, [f = std::move(f), ... args = std::move(args)](Time) mutable {  // ✗ empties caller's lvalues
+  return add(due, [f = std::move(f),
+                   ... args = std::move(args)](Time) mutable {  // ✗ empties caller's lvalues
     std::invoke(std::move(f), std::move(args)...);
   });
   ```

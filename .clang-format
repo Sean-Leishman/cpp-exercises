@@ -1,0 +1,12 @@
+BasedOnStyle: Google
+ColumnLimit: 100
+InsertBraces: true
+AllowShortBlocksOnASingleLine: Never
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortLambdasOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: false
+BreakStringLiterals: false
+SortIncludes: Never
+SpacesBeforeTrailingComments: 2

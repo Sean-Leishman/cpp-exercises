@@ -14,7 +14,10 @@
 #include <vector>
 
 using ms = std::chrono::milliseconds;
-struct Error { bool retryable; std::string msg; };
+struct Error {
+  bool retryable;
+  std::string msg;
+};
 using Result = std::expected<int, Error>;
 using Op = std::function<Result()>;
 using Sleep = std::function<void(ms)>;
@@ -22,7 +25,9 @@ using Sleep = std::function<void(ms)>;
 // ---- Stage A: up to N attempts ---------------------------------------------------
 Result RetryA(const Op& op, int attempts) {
   Result r = op();
-  for (int i = 1; i < attempts && !r; ++i) r = op();
+  for (int i = 1; i < attempts && !r; ++i) {
+    r = op();
+  }
   return r;  // the last result: success, or the last error
 }
 
@@ -49,9 +54,13 @@ Result RetryC(const Op& op, const Backoff& b, std::mt19937& rng, const Sleep& sl
               const std::function<ms()>& now, ms deadline) {
   for (int attempt = 0;; ++attempt) {
     Result r = op();
-    if (r || !r.error().retryable) return r;  // success, or retrying can't help
+    if (r || !r.error().retryable) {
+      return r;  // success, or retrying can't help
+    }
     ms wait = b.delay(attempt, rng);
-    if (now() + wait >= deadline) return r;   // the next try would land past the deadline
+    if (now() + wait >= deadline) {
+      return r;  // the next try would land past the deadline
+    }
     sleep(wait);
   }
 }
@@ -63,18 +72,25 @@ Result RetryCancellable(const Op& op, const Backoff& b, std::mt19937& rng, std::
   std::condition_variable_any cv;
   for (int attempt = 0;; ++attempt) {
     Result r = op();
-    if (r || !r.error().retryable || st.stop_requested()) return r;
+    if (r || !r.error().retryable || st.stop_requested()) {
+      return r;
+    }
     std::unique_lock lk(m);
     cv.wait_for(lk, st, b.delay(attempt, rng), [] { return false; });  // returns early on stop
-    if (st.stop_requested()) return std::unexpected(Error{false, "cancelled"});
+    if (st.stop_requested()) {
+      return std::unexpected(Error{false, "cancelled"});
+    }
   }
 }
 
 int main() {
   // A
   int calls = 0;
-  auto fail_twice = [&]() -> Result { return ++calls < 3 ? Result(std::unexpected(Error{true, "busy"})) : Result(42); };
-  assert(RetryA(fail_twice, 5) == 42 && calls == 3 && "Retry() should return the value after two retryable failures");
+  auto fail_twice = [&]() -> Result {
+    return ++calls < 3 ? Result(std::unexpected(Error{true, "busy"})) : Result(42);
+  };
+  assert(RetryA(fail_twice, 5) == 42 && calls == 3 &&
+         "Retry() should return the value after two retryable failures");
   calls = 0;
   assert(!RetryA(fail_twice, 2) && calls == 2 && "Retry() should give up after max attempts");
 
@@ -82,33 +98,50 @@ int main() {
   std::mt19937 rng(1);
   std::vector<ms> slept;
   calls = 0;
-  auto always_busy = [&]() -> Result { ++calls; return std::unexpected(Error{true, "busy"}); };
+  auto always_busy = [&]() -> Result {
+    ++calls;
+    return std::unexpected(Error{true, "busy"});
+  };
   Backoff b{ms(100), ms(1000)};
-  assert(!RetryB(always_busy, 6, b, rng, [&](ms d) { slept.push_back(d); }) && "Retry() should fail when every attempt is busy");
-  assert(calls == 6 && slept.size() == 5 && "Retry() should try 6 times and sleep only between attempts");
-  for (size_t k = 0; k < slept.size(); ++k)
-    assert(slept[k] >= ms(0) && slept[k] <= std::min(ms(100 << k), ms(1000)) && "Retry() should keep each delay within [0, min(base * 2^k, cap)]");
+  assert(!RetryB(always_busy, 6, b, rng, [&](ms d) { slept.push_back(d); }) &&
+         "Retry() should fail when every attempt is busy");
+  assert(calls == 6 && slept.size() == 5 &&
+         "Retry() should try 6 times and sleep only between attempts");
+  for (size_t k = 0; k < slept.size(); ++k) {
+    assert(slept[k] >= ms(0) && slept[k] <= std::min(ms(100 << k), ms(1000)) &&
+           "Retry() should keep each delay within [0, min(base * 2^k, cap)]");
+  }
 
   // C: deadline stops it; permanent errors are not retried
   ms fake_now{0};
   auto now = [&] { return fake_now; };
   auto sleep = [&](ms d) { fake_now += d; };
   calls = 0;
-  assert(!RetryC(always_busy, b, rng, sleep, now, ms(3000)) && "Retry() should fail once the deadline is reached");
-  assert(fake_now < ms(3000) && calls >= 2 && "Retry() should stop before the deadline after retrying");
+  assert(!RetryC(always_busy, b, rng, sleep, now, ms(3000)) &&
+         "Retry() should fail once the deadline is reached");
+  assert(fake_now < ms(3000) && calls >= 2 &&
+         "Retry() should stop before the deadline after retrying");
   calls = 0;
-  auto permanent = [&]() -> Result { ++calls; return std::unexpected(Error{false, "bad request"}); };
-  assert(!RetryC(permanent, b, rng, sleep, now, ms(1'000'000)) && calls == 1 && "Retry() should not retry a permanent error");
+  auto permanent = [&]() -> Result {
+    ++calls;
+    return std::unexpected(Error{false, "bad request"});
+  };
+  assert(!RetryC(permanent, b, rng, sleep, now, ms(1'000'000)) && calls == 1 &&
+         "Retry() should not retry a permanent error");
 
   // Extension: cancel a retry loop that would otherwise sleep for seconds
   std::stop_source src;
   Result res = 0;
-  std::thread t([&] { res = RetryCancellable(always_busy, Backoff{ms(5000), ms(5000)}, rng, src.get_token()); });
+  std::thread t([&] {
+    res = RetryCancellable(always_busy, Backoff{ms(5000), ms(5000)}, rng, src.get_token());
+  });
   std::this_thread::sleep_for(ms(50));
   auto start = std::chrono::steady_clock::now();
   src.request_stop();
   t.join();
-  assert(!res && res.error().msg == "cancelled" && "RetryCancellable() should return a cancelled error on stop");
-  assert(std::chrono::steady_clock::now() - start < ms(1000) && "RetryCancellable() should wake at once on stop, not after 5 s");
+  assert(!res && res.error().msg == "cancelled" &&
+         "RetryCancellable() should return a cancelled error on stop");
+  assert(std::chrono::steady_clock::now() - start < ms(1000) &&
+         "RetryCancellable() should wake at once on stop, not after 5 s");
   return 0;
 }

@@ -111,10 +111,11 @@ int main() {
     return "data:" + k;
   };
   Cache c;
-  auto a = c.get("x", load);
-  auto b = c.get("x", load);
-  assert(*a == "data:x" && a == b && loads == 1 &&
-         "get() should return the same object for a key and load it once");
+  c.get("x", load);
+  c.get("x", load);
+  assert(loads == 1 && "get() should load a key only once");
+  // TODO: once you have chosen what get() returns, check it holds "data:x"
+  // and that both calls give you the same object.
 
   // ---- Step 2: free what nobody uses ----
   {
@@ -124,7 +125,7 @@ int main() {
     {
       auto a = c.get("x", load);
       auto b = c.get("x", load);
-      assert(a.get() == b.get() && loads == 1 &&
+      assert(&*a == &*b && loads == 1 &&
              "get() should share one object while a caller still holds it");
     }
     auto again = c.get("x", load);  // everyone let go: loaded again
@@ -142,7 +143,7 @@ int main() {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       return "data:" + k;
     };
-    std::vector<std::shared_ptr<const std::string>> got(8);
+    std::vector<decltype(c.get("x", slow))> got(8);
     std::vector<std::thread> ts;
     for (int i = 0; i < 8; ++i) {
       ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
@@ -152,8 +153,7 @@ int main() {
     }
     assert(n == 1 && "get() should run the loader once for concurrent callers of a key");
     for (auto& g : got) {
-      assert(g.get() == got[0].get() &&
-             "get() should hand every concurrent caller the same object");
+      assert(&*g == &*got[0] && "get() should hand every concurrent caller the same object");
     }
 
     std::atomic<int> attempts{0};

@@ -26,6 +26,7 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 // TODO: write a class Cache with get(key, load).
 // Loading is expensive (think: parse a file). Many parts of the program ask for the same key
 // and only read the result: load each key once and hand everyone the same object.
+// What get() returns is your choice.
 
 int main() {
   int loads = 0;
@@ -34,12 +35,15 @@ int main() {
     return "data:" + k;
   };
   Cache c;
-  auto a = c.get("x", load);
-  auto b = c.get("x", load);
-  assert(*a == "data:x" && a == b && loads == 1 &&
-         "get() should return the same object for a key and load it once");
+  c.get("x", load);
+  c.get("x", load);
+  assert(loads == 1 && "get() should load a key only once");
+  // TODO: once you have chosen what get() returns, check it holds "data:x"
+  // and that both calls give you the same object.
 }
 ```
+
+What `get()` returns is their call. Once it works, have them fill in the TODO in the test; their check shows the choice, and the first question under **Ask** is the follow-up.
 
 **If stuck** (smallest nudge first)
 - What does the second `get("x")` need to find that the first call left behind?
@@ -47,7 +51,7 @@ int main() {
 - A map from key to `shared_ptr<const V>`: return the stored pointer on a hit, load and store on a miss.
 
 **Watch for**
-- Returning a reference into the map: it dangles once the entry is removed.
+- Returning a reference into the map: fine for this step, but it dangles once entries can be removed, which step 2 needs.
   ```cpp
   const std::string& get(const std::string& key, const Loader& load) {
     auto it = m_.find(key);
@@ -84,7 +88,7 @@ Test to add (uses `loads` and `load` from the top of `main()`):
   {
     auto a = c.get("x", load);
     auto b = c.get("x", load);
-    assert(a.get() == b.get() && loads == 1 &&
+    assert(&*a == &*b && loads == 1 &&
            "get() should share one object while a caller still holds it");
   }
   auto again = c.get("x", load);  // everyone let go: loaded again
@@ -132,7 +136,7 @@ Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     return "data:" + k;
   };
-  std::vector<std::shared_ptr<const std::string>> got(8);
+  std::vector<decltype(c.get("x", slow))> got(8);
   std::vector<std::thread> ts;
   for (int i = 0; i < 8; ++i) {
     ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
@@ -142,7 +146,7 @@ Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step
   }
   assert(n == 1 && "get() should run the loader once for concurrent callers of a key");
   for (auto& g : got) {
-    assert(g.get() == got[0].get() &&
+    assert(&*g == &*got[0] &&
            "get() should hand every concurrent caller the same object");
   }
 

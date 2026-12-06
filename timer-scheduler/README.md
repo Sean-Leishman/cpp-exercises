@@ -217,6 +217,7 @@ Tests to add:
 - A comment saying "cancel your timers in your destructor": the weakest; nothing enforces it.
 - A handle holding a raw `Scheduler*`: fine only if the scheduler always outlives its handles.
 - Callbacks that capture a `weak_ptr` to their owner (via `enable_shared_from_this`): they check it before running.
+- No `cancel(id)` at all: `schedule` returns a `shared_ptr` token, the queue keeps a `weak_ptr` to it, and `run_due` skips entries whose token has expired. Works with a plain `std::priority_queue`; cancelled entries stay in the heap until they're due, and a timer can't outlive its handle.
 
 **Ask**
 - **Why is the handle's copy constructor deleted?**<br>Ownership of a timer should be unique, so the handle is move-only, like `unique_ptr`.

@@ -152,24 +152,30 @@ class Editor {
 };
 
 int main() {
-  // ---- Step 1: undo and redo ----
   {
     using Editor = EditorA;  // your Editor
-    Editor ed;
-    ed.insert(0, "world");
-    ed.insert(0, "hello ");
-    ed.erase(0, 1);
-    assert(ed.text() == "ello world" && "insert() and erase() should apply edits to the text");
-    assert(ed.undo() && ed.text() == "hello world" && "undo() should revert the most recent edit");
-    assert(ed.undo() && ed.text() == "world" && "undo() should revert the most recent edit");
-    assert(ed.redo() && ed.text() == "hello world" && "redo() should reapply the last undone edit");
-    ed.insert(0, ">");  // a new edit clears redo
-    assert(!ed.redo() && ed.text() == ">hello world" && "insert() should clear the redo history");
-    while (ed.undo()) {
+    // TEST 1: undo and redo
+    {
+      Editor ed;
+      ed.insert(0, "world");
+      ed.insert(0, "hello ");
+      ed.erase(0, 1);
+      assert(ed.text() == "ello world" && "insert() and erase() should apply edits to the text");
+      assert(ed.undo() && ed.text() == "hello world" &&
+             "undo() should revert the most recent edit");
+      assert(ed.undo() && ed.text() == "world" && "undo() should revert the most recent edit");
+      assert(ed.redo() && ed.text() == "hello world" &&
+             "redo() should reapply the last undone edit");
+      ed.insert(0, ">");  // a new edit clears redo
+      assert(!ed.redo() && ed.text() == ">hello world" && "insert() should clear the redo history");
+      while (ed.undo()) {
+      }
+      assert(ed.text() == "" && !ed.undo() &&
+             "undo() should return false once all edits are undone");
     }
-    assert(ed.text() == "" && !ed.undo() && "undo() should return false once all edits are undone");
+    // END TEST 1
   }
-  // ---- Step 2: one undo step per word ----
+  // TEST 2: one undo step per word
   {
     Editor ed;
     for (char c : std::string("hello")) {
@@ -192,7 +198,8 @@ int main() {
     assert(ed.text() == "ello" && !ed.redo() && "erase() should apply and clear the redo history");
     assert(ed.undo() && ed.text() == "hello" && "undo() should revert the most recent edit");
   }
-  // ---- Step 3: a memory cap on history ----
+  // END TEST 2
+  // TEST 3: a memory cap on history
   {
     Editor ed(2);  // history capped at 2 steps
     ed.insert(0, "a");
@@ -203,5 +210,6 @@ int main() {
     assert(ed.undo() && ed.undo() && !ed.undo() && ed.text() == "a" &&
            "undo() should stop once the oldest step was dropped by the cap");
   }
+  // END TEST 3
   return 0;
 }

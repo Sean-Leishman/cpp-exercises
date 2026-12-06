@@ -38,17 +38,23 @@ using WriteFn = std::function<ssize_t(int, const void*, size_t)>;
 // returning an error code if it can't. Assume ::write may write fewer bytes than asked.
 
 int main() {
-  std::string sink;
-  // a fake write that writes at most 3 bytes per call
-  WriteFn slow = [&](int, const void* p, size_t n) -> ssize_t {
-    size_t k = n < 3 ? n : 3;
-    sink.append(static_cast<const char*>(p), k);
-    return static_cast<ssize_t>(k);
-  };
-  assert(!WriteAll(-1, "hello, durable world", slow) &&
-         "WriteAll() should succeed despite short writes");
-  assert(sink == "hello, durable world" &&
-         "WriteAll() should write every byte despite short writes");
+  // TEST 1: write every byte despite short writes
+  {
+    std::string sink;
+    // a fake write that writes at most 3 bytes per call
+    WriteFn slow = [&](int, const void* p, size_t n) -> ssize_t {
+      size_t k = n < 3 ? n : 3;
+      sink.append(static_cast<const char*>(p), k);
+      return static_cast<ssize_t>(k);
+    };
+    assert(!WriteAll(-1, "hello, durable world", slow) &&
+           "WriteAll() should succeed despite short writes");
+    assert(sink == "hello, durable world" &&
+           "WriteAll() should write every byte despite short writes");
+  }
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 

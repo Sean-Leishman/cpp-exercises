@@ -35,48 +35,54 @@ std::size_t TypeId() {
 }  // namespace step2
 
 int main() {
-  // ---- Step 1: a number per type ----
   {
     using namespace step1;  // your TypeId
-    struct Price {};
-    struct Volume {};
-    std::size_t price = TypeId<Price>();
-    std::size_t volume = TypeId<Volume>();
-    assert(price == 0 && volume == 1 &&
-           "TypeId<T>() should number types 0, 1, 2... in order of first use");
-    assert(TypeId<Price>() == price && TypeId<Volume>() == volume &&
-           "TypeId<T>() should return the same number for the same type every time");
-    assert(TypeId<int>() == 2 && TypeId<const int>() == 3 &&
-           "int and const int are different types and should get different numbers");
+    // TEST 1: a number per type
+    {
+      struct Price {};
+      struct Volume {};
+      std::size_t price = TypeId<Price>();
+      std::size_t volume = TypeId<Volume>();
+      assert(price == 0 && volume == 1 &&
+             "TypeId<T>() should number types 0, 1, 2... in order of first use");
+      assert(TypeId<Price>() == price && TypeId<Volume>() == volume &&
+             "TypeId<T>() should return the same number for the same type every time");
+      assert(TypeId<int>() == 2 && TypeId<const int>() == 3 &&
+             "int and const int are different types and should get different numbers");
+    }
+    // END TEST 1
   }
-  // ---- Step 2: many threads ----
   {
     using namespace step2;  // your TypeId
-    struct Bid {};
-    struct Ask {};
-    // 8 threads ask for two new types at the same time
-    std::vector<std::size_t> bid(8), ask(8);
-    std::vector<std::thread> ts;
-    for (int i = 0; i < 8; ++i) {
-      ts.emplace_back([&, i] {
-        if (i % 2 == 0) {
-          bid[i] = TypeId<Bid>();
-          ask[i] = TypeId<Ask>();
-        } else {
-          ask[i] = TypeId<Ask>();
-          bid[i] = TypeId<Bid>();
-        }
-      });
+    // TEST 2: many threads
+    {
+      struct Bid {};
+      struct Ask {};
+      // 8 threads ask for two new types at the same time
+      std::vector<std::size_t> bid(8), ask(8);
+      std::vector<std::thread> ts;
+      for (int i = 0; i < 8; ++i) {
+        ts.emplace_back([&, i] {
+          if (i % 2 == 0) {
+            bid[i] = TypeId<Bid>();
+            ask[i] = TypeId<Ask>();
+          } else {
+            ask[i] = TypeId<Ask>();
+            bid[i] = TypeId<Bid>();
+          }
+        });
+      }
+      for (auto& t : ts) {
+        t.join();
+      }
+      for (int i = 0; i < 8; ++i) {
+        assert(bid[i] == bid[0] && ask[i] == ask[0] &&
+               "every thread should get the same number for a type");
+      }
+      assert(bid[0] != ask[0] &&
+             "two types first asked for at the same time should get different numbers");
     }
-    for (auto& t : ts) {
-      t.join();
-    }
-    for (int i = 0; i < 8; ++i) {
-      assert(bid[i] == bid[0] && ask[i] == ask[0] &&
-             "every thread should get the same number for a type");
-    }
-    assert(bid[0] != ask[0] &&
-           "two types first asked for at the same time should get different numbers");
+    // END TEST 2
   }
   return 0;
 }

@@ -7,6 +7,7 @@
 // `now` is in milliseconds and passed in by the tests; there is no real clock.
 
 int main() {
+  // TEST 1: one limiter
   // 10 per second, bursts of 3
   RateLimiter r(10, 3);
   assert(r.allow(0) && r.allow(0) && r.allow(0) &&
@@ -16,4 +17,7 @@ int main() {
   assert(r.allow(100) && "allow() should permit again once a request refills after 100 ms");
   assert(r.allow(1000) && r.allow(1000) && r.allow(1000) && !r.allow(1000) &&
          "allow() should cap refilled requests at the burst size of 3");
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }

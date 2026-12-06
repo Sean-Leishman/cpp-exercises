@@ -34,6 +34,7 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 // What get() returns is your choice.
 
 int main() {
+  // TEST 1: load once
   int loads = 0;
   auto load = [&](const std::string& k) {
     ++loads;
@@ -45,6 +46,9 @@ int main() {
   assert(loads == 1 && "get() should load a key only once");
   // TODO: once you have chosen what get() returns, check it holds "data:x"
   // and that both calls give you the same object.
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -92,6 +96,7 @@ Expected shape: `size_t entries() const` for the test.
 Test to add (uses `loads` and `load` from the top of `main()`):
 
 ```cpp
+// TEST 2: free what nobody uses
 {
   loads = 0;
   Cache c;
@@ -105,6 +110,7 @@ Test to add (uses `loads` and `load` from the top of `main()`):
   assert(loads == 2 && *again == "data:x" && c.entries() == 1 &&
          "get() should reload once every holder has released the object");
 }
+// END TEST 2
 ```
 
 <details>
@@ -146,6 +152,7 @@ Test to add (uses `load` from the top of `main()`):
 #include <thread>
 #include <vector>
 
+// TEST 3: many threads, load once
 {
   Cache c;
   std::atomic<int> n{0};
@@ -167,6 +174,7 @@ Test to add (uses `load` from the top of `main()`):
     assert(&*g == &*got[0] && "get() should hand every concurrent caller the same object");
   }
 }
+// END TEST 3
 ```
 
 <details>

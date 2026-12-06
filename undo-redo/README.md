@@ -31,19 +31,25 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 // both return false when there's nothing to do.
 
 int main() {
-  Editor ed;
-  ed.insert(0, "world");
-  ed.insert(0, "hello ");
-  ed.erase(0, 1);
-  assert(ed.text() == "ello world" && "insert() and erase() should apply edits to the text");
-  assert(ed.undo() && ed.text() == "hello world" && "undo() should revert the most recent edit");
-  assert(ed.undo() && ed.text() == "world" && "undo() should revert the most recent edit");
-  assert(ed.redo() && ed.text() == "hello world" && "redo() should reapply the last undone edit");
-  ed.insert(0, ">");  // a new edit clears redo
-  assert(!ed.redo() && ed.text() == ">hello world" && "insert() should clear the redo history");
-  while (ed.undo()) {
+  // TEST 1: undo and redo
+  {
+    Editor ed;
+    ed.insert(0, "world");
+    ed.insert(0, "hello ");
+    ed.erase(0, 1);
+    assert(ed.text() == "ello world" && "insert() and erase() should apply edits to the text");
+    assert(ed.undo() && ed.text() == "hello world" && "undo() should revert the most recent edit");
+    assert(ed.undo() && ed.text() == "world" && "undo() should revert the most recent edit");
+    assert(ed.redo() && ed.text() == "hello world" && "redo() should reapply the last undone edit");
+    ed.insert(0, ">");  // a new edit clears redo
+    assert(!ed.redo() && ed.text() == ">hello world" && "insert() should clear the redo history");
+    while (ed.undo()) {
+    }
+    assert(ed.text() == "" && !ed.undo() && "undo() should return false once all edits are undone");
   }
-  assert(ed.text() == "" && !ed.undo() && "undo() should return false once all edits are undone");
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -97,6 +103,7 @@ Expected shape: add `size_t history() const`, the number of steps that can be un
 Test to add:
 
 ```cpp
+// TEST 2: one undo step per word
 {
   Editor ed;
   for (char c : std::string("hello")) {
@@ -119,6 +126,7 @@ Test to add:
   assert(ed.text() == "ello" && !ed.redo() && "erase() should apply and clear the redo history");
   assert(ed.undo() && ed.text() == "hello" && "undo() should revert the most recent edit");
 }
+// END TEST 2
 ```
 
 <details>
@@ -161,6 +169,7 @@ Expected shape: `explicit Editor(size_t max_history = 1000)`.
 Test to add:
 
 ```cpp
+// TEST 3: a memory cap on history
 {
   Editor ed(2);  // history capped at 2 steps
   ed.insert(0, "a");
@@ -171,6 +180,7 @@ Test to add:
   assert(ed.undo() && ed.undo() && !ed.undo() && ed.text() == "a" &&
          "undo() should stop once the oldest step was dropped by the cap");
 }
+// END TEST 3
 ```
 
 <details>

@@ -34,15 +34,21 @@ If asked what that's called: interning. Python's `sys.intern` and a compiler's t
 // number. name(id) turns the number back into the string.
 
 int main() {
-  Interner in;
-  auto a = in.intern("AAPL"), m = in.intern("MSFT");
-  assert(a != m && in.intern("AAPL") == a &&
-         "intern() should give distinct ids and the same id for a repeat");
-  for (int i = 0; i < 1000; ++i) {
-    in.intern("S" + std::to_string(i));
+  // TEST 1: intern and name
+  {
+    Interner in;
+    auto a = in.intern("AAPL"), m = in.intern("MSFT");
+    assert(a != m && in.intern("AAPL") == a &&
+           "intern() should give distinct ids and the same id for a repeat");
+    for (int i = 0; i < 1000; ++i) {
+      in.intern("S" + std::to_string(i));
+    }
+    assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" &&
+           "name() should still return the original strings after growth");
   }
-  assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" &&
-         "name() should still return the original strings after growth");
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -87,6 +93,7 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
 ```cpp
 #include <vector>
 
+// TEST 2: no second copy, no allocation on a hit
 {
   Interner in;
   auto a = in.intern("apple"), b = in.intern("banana");
@@ -104,6 +111,7 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
   assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k4") == in.intern("k4") &&
          "name() and intern() should stay stable after growth");
 }
+// END TEST 2
 ```
 
 <details>
@@ -150,6 +158,7 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
 Test to add (one very large string, then enough small ones to fill several blocks):
 
 ```cpp
+// TEST 3: one arena of characters
 {
   Interner c;
   std::string big(40000, 'x');
@@ -160,6 +169,7 @@ Test to add (one very large string, then enough small ones to fill several block
   assert(c.name(id) == big && c.intern(big) == id &&
          "name() should still return a large string after many interns");
 }
+// END TEST 3
 ```
 
 <details>
@@ -207,6 +217,7 @@ Test to add:
 #include <thread>
 #include <vector>
 
+// TEST EXTRA: many threads, mostly lookups
 {
   Interner in;
   std::vector<std::thread> ts;
@@ -227,6 +238,7 @@ Test to add:
   assert(in.name(got[0][7]) == "s7" &&
          "name() should return the string interned under concurrency");
 }
+// END TEST EXTRA
 ```
 
 <details>

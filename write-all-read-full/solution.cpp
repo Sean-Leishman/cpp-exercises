@@ -132,7 +132,7 @@ std::error_code WriteFileAtomically(const std::string& dir, const std::string& n
 }
 
 int main() {
-  // ---- Step 1: write every byte despite short writes ----
+  // TEST 1: write every byte despite short writes
   {
     std::string sink;
     // a fake write that writes at most 3 bytes per call
@@ -146,7 +146,8 @@ int main() {
     assert(sink == "hello, durable world" &&
            "WriteAll() should write every byte despite short writes");
   }
-  // ---- Step 2: retry interruptions, report errors; ReadFull ----
+  // END TEST 1
+  // TEST 2: retry interruptions, report errors; ReadFull
   {  // a fake write that writes at most 3 bytes and is interrupted every other call
     std::string sink;
     int call = 0;
@@ -181,7 +182,8 @@ int main() {
     assert(!ReadFull(-1, got, 8, trickle) && got == "89" &&
            "ReadFull() should return a short read at end of file, not an error");
   }
-  // ---- Step 3: an RAII file; replace a file durably ----
+  // END TEST 2
+  // TEST 3: an RAII file; replace a file durably
   {  // real files
     char dir_template[] = "/tmp/writeall_test_XXXXXX";
     std::string dir = ::mkdtemp(dir_template);
@@ -201,5 +203,6 @@ int main() {
     ::unlink((dir + "/config").c_str());
     ::rmdir(dir.c_str());
   }
+  // END TEST 3
   return 0;
 }

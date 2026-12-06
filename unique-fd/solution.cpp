@@ -102,47 +102,54 @@ static bool IsOpen(int fd) {
 }
 
 int main() {
-  // ---- Step 1: close exactly once ----
   {
     using UniqueFd = UniqueFdA;  // your UniqueFd
-    int p[2];
-    if (::pipe(p) != 0) {
-      return 1;
-    }
+    // TEST 1: close exactly once
     {
-      UniqueFd r(p[0]), w(p[1]);
-      assert(r.get() == p[0] && IsOpen(p[0]) && "get() should return the owned descriptor");
+      int p[2];
+      if (::pipe(p) != 0) {
+        return 1;
+      }
+      {
+        UniqueFd r(p[0]), w(p[1]);
+        assert(r.get() == p[0] && IsOpen(p[0]) && "get() should return the owned descriptor");
+      }
+      assert(!IsOpen(p[0]) && !IsOpen(p[1]) && "the destructor should close the descriptor");
+      static_assert(!std::is_copy_constructible_v<UniqueFd> &&
+                    !std::is_copy_assignable_v<UniqueFd> &&
+                    "copying should not compile: both copies would close the same descriptor");
     }
-    assert(!IsOpen(p[0]) && !IsOpen(p[1]) && "the destructor should close the descriptor");
-    static_assert(!std::is_copy_constructible_v<UniqueFd> && !std::is_copy_assignable_v<UniqueFd> &&
-                  "copying should not compile: both copies would close the same descriptor");
+    // END TEST 1
   }
-  // ---- Step 2: moves ----
   {
     using UniqueFd = UniqueFdB;  // your UniqueFd
-    int p[2];
-    if (::pipe(p) != 0) {
-      return 1;
-    }
-    int r = p[0], w = p[1];
+    // TEST 2: moves
     {
-      UniqueFd a(r), b(w);
-      UniqueFd c = std::move(a);
-      assert(!a && c.get() == r && "a move should transfer ownership and leave the source empty");
-      UniqueFd& alias = c;
-      c = std::move(alias);
-      assert(c.get() == r && IsOpen(r) && "self-move assignment should keep the descriptor open");
-      b = std::move(c);
-      assert(!IsOpen(w) && IsOpen(r) && b.get() == r &&
-             "move assignment should close the old descriptor and take the new one");
+      int p[2];
+      if (::pipe(p) != 0) {
+        return 1;
+      }
+      int r = p[0], w = p[1];
+      {
+        UniqueFd a(r), b(w);
+        UniqueFd c = std::move(a);
+        assert(!a && c.get() == r && "a move should transfer ownership and leave the source empty");
+        UniqueFd& alias = c;
+        c = std::move(alias);
+        assert(c.get() == r && IsOpen(r) && "self-move assignment should keep the descriptor open");
+        b = std::move(c);
+        assert(!IsOpen(w) && IsOpen(r) && b.get() == r &&
+               "move assignment should close the old descriptor and take the new one");
+      }
+      assert(!IsOpen(r) && "the descriptor should be closed once, when its last owner goes");
+      UniqueFd empty;
+      assert(!empty && "a default-constructed UniqueFd should own nothing");
+      static_assert(std::is_nothrow_move_constructible_v<UniqueFd> &&
+                    std::is_nothrow_move_assignable_v<UniqueFd> && "moves should be noexcept");
     }
-    assert(!IsOpen(r) && "the descriptor should be closed once, when its last owner goes");
-    UniqueFd empty;
-    assert(!empty && "a default-constructed UniqueFd should own nothing");
-    static_assert(std::is_nothrow_move_constructible_v<UniqueFd> &&
-                  std::is_nothrow_move_assignable_v<UniqueFd> && "moves should be noexcept");
+    // END TEST 2
   }
-  // ---- Step 3: release() and reset() ----
+  // TEST 3: release() and reset()
   {
     int p[2];
     if (::pipe(p) != 0) {
@@ -159,5 +166,6 @@ int main() {
     a.reset();
     assert(!a && !IsOpen(w) && "reset() should close the descriptor and leave nothing owned");
   }
+  // END TEST 3
   return 0;
 }

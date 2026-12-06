@@ -37,17 +37,23 @@ using Result = std::expected<int, Error>;  // a value, or an error
 // and return the last result.
 
 int main() {
-  int calls = 0;
-  auto flaky = [&]() -> Result {
-    if (++calls < 3) {
-      return std::unexpected(Error{true, "busy"});
-    }
-    return 42;
-  };
-  assert(Retry(flaky, 5) == 42 && calls == 3 &&
-         "Retry() should return the value after two retryable failures");
-  calls = 0;
-  assert(!Retry(flaky, 2) && calls == 2 && "Retry() should give up after max attempts");
+  // TEST 1: up to N attempts
+  {
+    int calls = 0;
+    auto flaky = [&]() -> Result {
+      if (++calls < 3) {
+        return std::unexpected(Error{true, "busy"});
+      }
+      return 42;
+    };
+    assert(Retry(flaky, 5) == 42 && calls == 3 &&
+           "Retry() should return the value after two retryable failures");
+    calls = 0;
+    assert(!Retry(flaky, 2) && calls == 2 && "Retry() should give up after max attempts");
+  }
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -104,6 +110,7 @@ Test to add (write the new `Retry` as an overload, so the step 1 test still runs
 #include <random>
 #include <vector>
 
+// TEST 2: backoff with jitter
 {
   // delays grow and stay within [0, base * 2^k], capped
   std::mt19937 rng(1);
@@ -123,6 +130,7 @@ Test to add (write the new `Retry` as an overload, so the step 1 test still runs
            "Retry() should keep each delay within [0, min(base * 2^k, cap)]");
   }
 }
+// END TEST 2
 ```
 
 <details>
@@ -166,6 +174,7 @@ Expected shape: `Result Retry(op, const Backoff& b, std::mt19937& rng, sleep, co
 Tests to add (another overload of `Retry`, so the earlier tests still run):
 
 ```cpp
+// TEST 3: deadline, and errors not worth retrying
 {
   std::mt19937 rng(1);
   int calls = 0;
@@ -189,6 +198,7 @@ Tests to add (another overload of `Retry`, so the earlier tests still run):
   assert(!Retry(permanent, b, rng, sleep, now, ms(1'000'000)) && calls == 1 &&
          "Retry() should not retry a permanent error");
 }
+// END TEST 3
 ```
 
 <details>
@@ -233,6 +243,7 @@ Cancellation from another thread (in the solution). Expected shape: `Result Retr
 #include <stop_token>
 #include <thread>
 
+// TEST EXTRA: cancellation from another thread
 {
   std::mt19937 rng(1);
   auto always_busy = []() -> Result { return std::unexpected(Error{true, "busy"}); };
@@ -250,6 +261,7 @@ Cancellation from another thread (in the solution). Expected shape: `Result Retr
   assert(std::chrono::steady_clock::now() - start < ms(1000) &&
          "RetryCancellable() should wake at once on stop, not after 5 s");
 }
+// END TEST EXTRA
 ```
 
 <details>

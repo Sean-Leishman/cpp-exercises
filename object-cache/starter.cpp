@@ -10,6 +10,7 @@
 // What get() returns is your choice.
 
 int main() {
+  // TEST 1: load once
   int loads = 0;
   auto load = [&](const std::string& k) {
     ++loads;
@@ -21,4 +22,7 @@ int main() {
   assert(loads == 1 && "get() should load a key only once");
   // TODO: once you have chosen what get() returns, check it holds "data:x"
   // and that both calls give you the same object.
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }

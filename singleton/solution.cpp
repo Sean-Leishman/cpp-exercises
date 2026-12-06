@@ -49,43 +49,49 @@ class Registry {
 }  // namespace step2
 
 int main() {
-  // ---- Step 1: one Registry, built on first use ----
   {
     using namespace step1;  // your Registry
-    assert(constructed == 0 &&
-           "the Registry should not be built before instance() is first called");
-    Registry& a = Registry::instance();
-    Registry& b = Registry::instance();
-    assert(&a == &b && constructed == 1 &&
-           "instance() should build one Registry and return it every time");
-    static_assert(!std::is_copy_constructible_v<Registry> && !std::is_copy_assignable_v<Registry>,
-                  "a Registry should not be copyable");
-    static_assert(!std::is_default_constructible_v<Registry>,
-                  "only instance() should create a Registry");
+    // TEST 1: one Registry, built on first use
+    {
+      assert(constructed == 0 &&
+             "the Registry should not be built before instance() is first called");
+      Registry& a = Registry::instance();
+      Registry& b = Registry::instance();
+      assert(&a == &b && constructed == 1 &&
+             "instance() should build one Registry and return it every time");
+      static_assert(!std::is_copy_constructible_v<Registry> && !std::is_copy_assignable_v<Registry>,
+                    "a Registry should not be copyable");
+      static_assert(!std::is_default_constructible_v<Registry>,
+                    "only instance() should create a Registry");
+    }
+    // END TEST 1
   }
-  // ---- Step 2: many threads ----
   {
     using namespace step2;  // your Registry
-    assert(constructed == 0 &&
-           "the Registry should not be built before instance() is first called");
-    // 16 threads make the first call at the same time
-    std::vector<Registry*> seen(16);
-    std::vector<std::thread> ts;
-    for (int i = 0; i < 16; ++i) {
-      ts.emplace_back([&seen, i] { seen[i] = &Registry::instance(); });
+    // TEST 2: many threads
+    {
+      assert(constructed == 0 &&
+             "the Registry should not be built before instance() is first called");
+      // 16 threads make the first call at the same time
+      std::vector<Registry*> seen(16);
+      std::vector<std::thread> ts;
+      for (int i = 0; i < 16; ++i) {
+        ts.emplace_back([&seen, i] { seen[i] = &Registry::instance(); });
+      }
+      for (auto& t : ts) {
+        t.join();
+      }
+      for (auto* p : seen) {
+        assert(p == seen[0] && "every thread should get the same Registry");
+      }
+      assert(constructed == 1 &&
+             "instance() should build one Registry even when many threads call it at once");
+      static_assert(!std::is_copy_constructible_v<Registry> && !std::is_copy_assignable_v<Registry>,
+                    "a Registry should not be copyable");
+      static_assert(!std::is_default_constructible_v<Registry>,
+                    "only instance() should create a Registry");
     }
-    for (auto& t : ts) {
-      t.join();
-    }
-    for (auto* p : seen) {
-      assert(p == seen[0] && "every thread should get the same Registry");
-    }
-    assert(constructed == 1 &&
-           "instance() should build one Registry even when many threads call it at once");
-    static_assert(!std::is_copy_constructible_v<Registry> && !std::is_copy_assignable_v<Registry>,
-                  "a Registry should not be copyable");
-    static_assert(!std::is_default_constructible_v<Registry>,
-                  "only instance() should create a Registry");
+    // END TEST 2
   }
   return 0;
 }

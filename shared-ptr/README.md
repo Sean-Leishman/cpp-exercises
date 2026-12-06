@@ -41,21 +41,27 @@ struct Tracked {  // counts live objects, so the tests can see when one is delet
 // get(), operator*, operator-> and use_count() (how many SharedPtrs share it; 0 when empty).
 
 int main() {
+  // TEST 1: copying shares ownership
   {
-    SharedPtr<Tracked> a(new Tracked(7));
-    assert(a.use_count() == 1 && a->v == 7 && (*a).v == 7 &&
-           "a new SharedPtr should own its object alone");
     {
-      SharedPtr<Tracked> b = a;
-      assert(a.use_count() == 2 && b.use_count() == 2 && b.get() == a.get() &&
-             "copying should share the object");
+      SharedPtr<Tracked> a(new Tracked(7));
+      assert(a.use_count() == 1 && a->v == 7 && (*a).v == 7 &&
+             "a new SharedPtr should own its object alone");
+      {
+        SharedPtr<Tracked> b = a;
+        assert(a.use_count() == 2 && b.use_count() == 2 && b.get() == a.get() &&
+               "copying should share the object");
+      }
+      assert(a.use_count() == 1 && Tracked::alive == 1 &&
+             "destroying a copy should not delete the object");
     }
-    assert(a.use_count() == 1 && Tracked::alive == 1 &&
-           "destroying a copy should not delete the object");
+    assert(Tracked::alive == 0 && "the last copy going away should delete the object");
+    SharedPtr<Tracked> empty;
+    assert(!empty.get() && empty.use_count() == 0 && "a default SharedPtr should be empty");
   }
-  assert(Tracked::alive == 0 && "the last copy going away should delete the object");
-  SharedPtr<Tracked> empty;
-  assert(!empty.get() && empty.use_count() == 0 && "a default SharedPtr should be empty");
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -102,6 +108,7 @@ Test to add:
 ```cpp
 #include <utility>
 
+// TEST 2: assignment and moves
 {
   {
     SharedPtr<Tracked> a(new Tracked(7));
@@ -120,6 +127,7 @@ Test to add:
   }
   assert(Tracked::alive == 0 && "the last copy going away should delete the object");
 }
+// END TEST 2
 ```
 
 <details>
@@ -167,6 +175,7 @@ Tests to add:
 #include <thread>
 #include <vector>
 
+// TEST 3: many threads
 {
   {
     SharedPtr<Tracked> a(new Tracked(7));
@@ -187,6 +196,7 @@ Tests to add:
   }
   assert(Tracked::alive == 0 && "the last copy going away should delete the object");
 }
+// END TEST 3
 ```
 
 Run it under ThreadSanitizer too: `clang++ -std=c++20 -pthread -fsanitize=thread starter.cpp && ./a.out`.

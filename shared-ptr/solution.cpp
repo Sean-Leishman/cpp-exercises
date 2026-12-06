@@ -150,66 +150,75 @@ class SharedPtr {
 }  // namespace step3
 
 int main() {
-  // ---- Step 1: copying shares ownership ----
   {
     using namespace step1;  // your SharedPtr
+    // TEST 1: copying shares ownership
     {
-      SharedPtr<Tracked> a(new Tracked(7));
-      assert(a.use_count() == 1 && a->v == 7 && (*a).v == 7 &&
-             "a new SharedPtr should own its object alone");
       {
-        SharedPtr<Tracked> b = a;
-        assert(a.use_count() == 2 && b.use_count() == 2 && b.get() == a.get() &&
-               "copying should share the object");
+        SharedPtr<Tracked> a(new Tracked(7));
+        assert(a.use_count() == 1 && a->v == 7 && (*a).v == 7 &&
+               "a new SharedPtr should own its object alone");
+        {
+          SharedPtr<Tracked> b = a;
+          assert(a.use_count() == 2 && b.use_count() == 2 && b.get() == a.get() &&
+                 "copying should share the object");
+        }
+        assert(a.use_count() == 1 && Tracked::alive == 1 &&
+               "destroying a copy should not delete the object");
       }
-      assert(a.use_count() == 1 && Tracked::alive == 1 &&
-             "destroying a copy should not delete the object");
+      assert(Tracked::alive == 0 && "the last copy going away should delete the object");
+      SharedPtr<Tracked> empty;
+      assert(!empty.get() && empty.use_count() == 0 && "a default SharedPtr should be empty");
     }
-    assert(Tracked::alive == 0 && "the last copy going away should delete the object");
-    SharedPtr<Tracked> empty;
-    assert(!empty.get() && empty.use_count() == 0 && "a default SharedPtr should be empty");
+    // END TEST 1
   }
-  // ---- Step 2: assignment and moves ----
   {
     using namespace step2;  // your SharedPtr
+    // TEST 2: assignment and moves
     {
-      SharedPtr<Tracked> a(new Tracked(7));
-      SharedPtr<Tracked> b(new Tracked(8));
-      b = a;
-      assert(Tracked::alive == 1 && a.use_count() == 2 && b->v == 7 &&
-             "assignment should release the old object and share the new one");
-      SharedPtr<Tracked>& alias = b;
-      b = alias;  // self-assignment
-      assert(a.use_count() == 2 && b->v == 7 && "self-assignment should change nothing");
-      SharedPtr<Tracked> c = std::move(b);
-      assert(!b.get() && c->v == 7 && a.use_count() == 2 &&
-             "a move should transfer ownership without changing the count");
-      c = SharedPtr<Tracked>();
-      assert(a.use_count() == 1 && "assigning an empty SharedPtr should release ownership");
+      {
+        SharedPtr<Tracked> a(new Tracked(7));
+        SharedPtr<Tracked> b(new Tracked(8));
+        b = a;
+        assert(Tracked::alive == 1 && a.use_count() == 2 && b->v == 7 &&
+               "assignment should release the old object and share the new one");
+        SharedPtr<Tracked>& alias = b;
+        b = alias;  // self-assignment
+        assert(a.use_count() == 2 && b->v == 7 && "self-assignment should change nothing");
+        SharedPtr<Tracked> c = std::move(b);
+        assert(!b.get() && c->v == 7 && a.use_count() == 2 &&
+               "a move should transfer ownership without changing the count");
+        c = SharedPtr<Tracked>();
+        assert(a.use_count() == 1 && "assigning an empty SharedPtr should release ownership");
+      }
+      assert(Tracked::alive == 0 && "the last copy going away should delete the object");
     }
-    assert(Tracked::alive == 0 && "the last copy going away should delete the object");
+    // END TEST 2
   }
-  // ---- Step 3: many threads ----
   {
     using namespace step3;  // your SharedPtr
+    // TEST 3: many threads
     {
-      SharedPtr<Tracked> a(new Tracked(7));
-      std::vector<std::thread> ts;  // copies and destroys from many threads
-      for (int i = 0; i < 8; ++i) {
-        ts.emplace_back([a] {
-          for (int j = 0; j < 10000; ++j) {
-            SharedPtr<Tracked> t = a;
-            (void)t;
-          }
-        });
+      {
+        SharedPtr<Tracked> a(new Tracked(7));
+        std::vector<std::thread> ts;  // copies and destroys from many threads
+        for (int i = 0; i < 8; ++i) {
+          ts.emplace_back([a] {
+            for (int j = 0; j < 10000; ++j) {
+              SharedPtr<Tracked> t = a;
+              (void)t;
+            }
+          });
+        }
+        for (auto& t : ts) {
+          t.join();
+        }
+        assert(a.use_count() == 1 && Tracked::alive == 1 &&
+               "copies made and destroyed on other threads should leave the count exact");
       }
-      for (auto& t : ts) {
-        t.join();
-      }
-      assert(a.use_count() == 1 && Tracked::alive == 1 &&
-             "copies made and destroyed on other threads should leave the count exact");
+      assert(Tracked::alive == 0 && "the last copy going away should delete the object");
     }
-    assert(Tracked::alive == 0 && "the last copy going away should delete the object");
+    // END TEST 3
   }
   return 0;
 }

@@ -29,17 +29,23 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 // current scope ends, however it ends.
 
 int main() {
-  int n = 0;
+  // TEST 1: run code at scope exit
   {
-    ScopeGuard g([&] { ++n; });
+    int n = 0;
+    {
+      ScopeGuard g([&] { ++n; });
+    }
+    assert(n == 1 && "the action should run when the scope ends");
+    try {
+      ScopeGuard g([&] { ++n; });
+      throw std::runtime_error("write failed");
+    } catch (const std::runtime_error&) {
+    }
+    assert(n == 2 && "the action should run when an exception leaves the scope");
   }
-  assert(n == 1 && "the action should run when the scope ends");
-  try {
-    ScopeGuard g([&] { ++n; });
-    throw std::runtime_error("write failed");
-  } catch (const std::runtime_error&) {
-  }
-  assert(n == 2 && "the action should run when an exception leaves the scope");
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -83,6 +89,7 @@ Test to add:
 #include <type_traits>
 #include <utility>
 
+// TEST 2: dismiss, and moving a guard
 {
   int n = 0;
   {
@@ -99,6 +106,7 @@ Test to add:
   static_assert(!std::is_copy_constructible_v<ScopeGuard<decltype(action)>> &&
                 "copying a guard should not compile: the action would run twice");
 }
+// END TEST 2
 ```
 
 <details>
@@ -138,6 +146,7 @@ Expected shape: `template <class F> class ScopeFail`, used like `ScopeGuard`.
 Test to add:
 
 ```cpp
+// TEST 3: roll back only on an exception
 {
   int rollbacks = 0;
   {
@@ -164,6 +173,7 @@ Test to add:
   assert(rollbacks == 1 &&
          "a ScopeFail made during unwinding should not run when its own scope ends normally");
 }
+// END TEST 3
 ```
 
 <details>

@@ -70,45 +70,51 @@ class Counted {
 };
 
 int main() {
-  // ---- Step 1: count live objects ----
   {
     using Counter = CounterA;  // your Counter
+    // TEST 1: count live objects
     {
-      Counter a;
-      Counter b = a;
-      Counter c = std::move(b);
-      assert(Counter::count() == 3 && "copies and moves should each count as a live object");
-      std::vector<Counter> v(10);
-      v.push_back(a);  // reallocation copies, then destroys the old elements
-      assert(Counter::count() == 14 && "count() should stay exact when a vector reallocates");
-      b = c;
-      assert(Counter::count() == 14 && "assignment should not change count()");
+      {
+        Counter a;
+        Counter b = a;
+        Counter c = std::move(b);
+        assert(Counter::count() == 3 && "copies and moves should each count as a live object");
+        std::vector<Counter> v(10);
+        v.push_back(a);  // reallocation copies, then destroys the old elements
+        assert(Counter::count() == 14 && "count() should stay exact when a vector reallocates");
+        b = c;
+        assert(Counter::count() == 14 && "assignment should not change count()");
+      }
+      assert(Counter::count() == 0 && "count() should return to 0 once every object is destroyed");
     }
-    assert(Counter::count() == 0 && "count() should return to 0 once every object is destroyed");
+    // END TEST 1
   }
-  // ---- Step 2: thread-safe ----
   {
     using Counter = CounterB;  // your Counter
-    std::vector<std::vector<Counter>> kept(4);
-    std::vector<std::thread> threads;
-    for (int t = 0; t < 4; ++t) {
-      threads.emplace_back([&kept, t] {
-        for (int i = 0; i < 100000; ++i) {
-          Counter a;
-          Counter b = a;
-        }
-        kept[t].resize(1000);
-      });
+    // TEST 2: thread-safe
+    {
+      std::vector<std::vector<Counter>> kept(4);
+      std::vector<std::thread> threads;
+      for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&kept, t] {
+          for (int i = 0; i < 100000; ++i) {
+            Counter a;
+            Counter b = a;
+          }
+          kept[t].resize(1000);
+        });
+      }
+      for (auto& th : threads) {
+        th.join();
+      }
+      assert(Counter::count() == 4000 &&
+             "count() should be exact when threads create and destroy objects at once");
+      kept.clear();
+      assert(Counter::count() == 0 && "count() should return to 0 once every object is destroyed");
     }
-    for (auto& th : threads) {
-      th.join();
-    }
-    assert(Counter::count() == 4000 &&
-           "count() should be exact when threads create and destroy objects at once");
-    kept.clear();
-    assert(Counter::count() == 0 && "count() should return to 0 once every object is destroyed");
+    // END TEST 2
   }
-  // ---- Step 3: a separate count per type ----
+  // TEST 3: a separate count per type
   {
     struct Order : Counted<Order> {};
     struct Trade : Counted<Trade> {};
@@ -122,5 +128,6 @@ int main() {
     assert(Order::alive() == 0 && Trade::alive() == 0 &&
            "alive() should return to 0 once every object is destroyed");
   }
+  // END TEST 3
   return 0;
 }

@@ -29,16 +29,22 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 // gets the same number. No RTTI (no typeid).
 
 int main() {
-  struct Price {};
-  struct Volume {};
-  std::size_t price = TypeId<Price>();
-  std::size_t volume = TypeId<Volume>();
-  assert(price == 0 && volume == 1 &&
-         "TypeId<T>() should number types 0, 1, 2... in order of first use");
-  assert(TypeId<Price>() == price && TypeId<Volume>() == volume &&
-         "TypeId<T>() should return the same number for the same type every time");
-  assert(TypeId<int>() == 2 && TypeId<const int>() == 3 &&
-         "int and const int are different types and should get different numbers");
+  // TEST 1: a number per type
+  {
+    struct Price {};
+    struct Volume {};
+    std::size_t price = TypeId<Price>();
+    std::size_t volume = TypeId<Volume>();
+    assert(price == 0 && volume == 1 &&
+           "TypeId<T>() should number types 0, 1, 2... in order of first use");
+    assert(TypeId<Price>() == price && TypeId<Volume>() == volume &&
+           "TypeId<T>() should return the same number for the same type every time");
+    assert(TypeId<int>() == 2 && TypeId<const int>() == 3 &&
+           "int and const int are different types and should get different numbers");
+  }
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -82,6 +88,7 @@ Test to add:
 #include <thread>
 #include <vector>
 
+// TEST 2: many threads
 {
   struct Bid {};
   struct Ask {};
@@ -109,6 +116,7 @@ Test to add:
   assert(bid[0] != ask[0] &&
          "two types first asked for at the same time should get different numbers");
 }
+// END TEST 2
 ```
 
 This test can pass even with a plain `int` counter: common standard libraries guard every first-time static initialisation with one shared lock, which hides the race. The counter is still a data race by the standard, so read the code, not just the result.

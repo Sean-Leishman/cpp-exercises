@@ -48,7 +48,7 @@ class ScopeFail {
 };
 
 int main() {
-  // ---- Step 1: run code at scope exit ----
+  // TEST 1: run code at scope exit
   {
     int n = 0;
     {
@@ -62,7 +62,8 @@ int main() {
     }
     assert(n == 2 && "the action should run when an exception leaves the scope");
   }
-  // ---- Step 2: dismiss, and moving a guard ----
+  // END TEST 1
+  // TEST 2: dismiss, and moving a guard
   {
     int n = 0;
     {
@@ -79,7 +80,8 @@ int main() {
     static_assert(!std::is_copy_constructible_v<ScopeGuard<decltype(action)>> &&
                   "copying a guard should not compile: the action would run twice");
   }
-  // ---- Step 3: roll back only on an exception ----
+  // END TEST 2
+  // TEST 3: roll back only on an exception
   {
     int rollbacks = 0;
     {
@@ -106,5 +108,6 @@ int main() {
     assert(rollbacks == 1 &&
            "a ScopeFail made during unwinding should not run when its own scope ends normally");
   }
+  // END TEST 3
   return 0;
 }

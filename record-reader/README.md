@@ -69,12 +69,16 @@ void AppendRecord(std::string& log, std::string_view payload) {
 // TODO: write Parse(log): return every record's payload, in order.
 
 int main() {
+  // TEST 1: split the log into records
   std::string log;
   AppendRecord(log, "put AAPL 189.5");
   AppendRecord(log, "del MSFT");
   auto recs = Parse(log);
   assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT" &&
          "Parse() should return both records in order");
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -121,6 +125,7 @@ Expected shape: `std::optional<std::vector<std::string>> Parse(std::string_view 
 Replace the step 1 test with this one. It runs the step 1 check through the `optional`, then adds an empty record, a 5000-byte one, a truncated log and a length of 4 GB:
 
 ```cpp
+// TEST 1b: bad input
 {
   std::string short_log;
   AppendRecord(short_log, "put AAPL 189.5");
@@ -144,6 +149,7 @@ Replace the step 1 test with this one. It runs the step 1 check through the `opt
   garbage[0] = garbage[1] = garbage[2] = garbage[3] = '\xff';  // length = 4 GB
   assert(!Parse(garbage) && "Parse() should reject a huge length without allocating it");
 }
+// END TEST 1b
 ```
 
 <details>
@@ -219,6 +225,7 @@ ReplayResult Replay(std::string_view log);
 Tests to add:
 
 ```cpp
+// TEST 3: the power failed mid-write
 {
   std::string log;
   AppendRecord(log, "put AAPL 189.5");
@@ -251,6 +258,7 @@ Tests to add:
   assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 &&
          "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
 }
+// END TEST 3
 ```
 
 <details>
@@ -305,6 +313,7 @@ Test to add:
 ```cpp
 #include <cstdio>
 
+// TEST EXTRA: a large file in chunks
 {
   std::string log;
   AppendRecord(log, "put AAPL 189.5");
@@ -327,6 +336,7 @@ Test to add:
          "ReplayFile() should reassemble a record spanning many chunks");
   std::remove(path);
 }
+// END TEST EXTRA
 ```
 
 <details>

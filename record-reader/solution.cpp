@@ -145,42 +145,46 @@ ReplayResult ReplayFile(const char* path, size_t chunk = 4096) {
 }
 
 int main() {
-  // ---- Step 1: split the log into records ----
   auto Parse = [](std::string_view s) { return *ParseA(s); };  // your Parse (no optional yet)
+  // TEST 1: split the log into records
   std::string log;
   AppendRecord(log, "put AAPL 189.5");
   AppendRecord(log, "del MSFT");
   auto recs = Parse(log);
   assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT" &&
          "Parse() should return both records in order");
+  // END TEST 1
 
-  // ---- Step 1, continued: bad input ----
   {
     auto Parse = ParseA;  // your Parse
-    std::string short_log;
-    AppendRecord(short_log, "put AAPL 189.5");
-    AppendRecord(short_log, "del MSFT");
-    auto recs = Parse(short_log);
-    assert(recs && recs->size() == 2 && (*recs)[0] == "put AAPL 189.5" &&
-           (*recs)[1] == "del MSFT" && "Parse() should return both records in order");
+    // TEST 1b: bad input
+    {
+      std::string short_log;
+      AppendRecord(short_log, "put AAPL 189.5");
+      AppendRecord(short_log, "del MSFT");
+      auto recs = Parse(short_log);
+      assert(recs && recs->size() == 2 && (*recs)[0] == "put AAPL 189.5" &&
+             (*recs)[1] == "del MSFT" && "Parse() should return both records in order");
 
-    std::string log;
-    AppendRecord(log, "put AAPL 189.5");
-    AppendRecord(log, "");
-    AppendRecord(log, std::string(5000, 'x'));
-    AppendRecord(log, "del MSFT");
+      std::string log;
+      AppendRecord(log, "put AAPL 189.5");
+      AppendRecord(log, "");
+      AppendRecord(log, std::string(5000, 'x'));
+      AppendRecord(log, "del MSFT");
 
-    auto a = Parse(log);
-    assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty() &&
-           "Parse() should return all 4 records, including the empty one");
-    assert(!Parse(std::string_view(log).substr(0, log.size() - 3)) &&
-           "Parse() should reject a truncated log");
-    std::string garbage = log;
-    garbage[0] = garbage[1] = garbage[2] = garbage[3] = '\xff';  // length = 4 GB
-    assert(!Parse(garbage) && "Parse() should reject a huge length without allocating it");
+      auto a = Parse(log);
+      assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty() &&
+             "Parse() should return all 4 records, including the empty one");
+      assert(!Parse(std::string_view(log).substr(0, log.size() - 3)) &&
+             "Parse() should reject a truncated log");
+      std::string garbage = log;
+      garbage[0] = garbage[1] = garbage[2] = garbage[3] = '\xff';  // length = 4 GB
+      assert(!Parse(garbage) && "Parse() should reject a huge length without allocating it");
+    }
+    // END TEST 1b
   }
 
-  // ---- Step 3: the power failed mid-write ----
+  // TEST 3: the power failed mid-write
   {
     std::string log;
     AppendRecord(log, "put AAPL 189.5");
@@ -213,8 +217,9 @@ int main() {
     assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 &&
            "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
   }
+  // END TEST 3
 
-  // ---- Extra: a large file in chunks ----
+  // TEST EXTRA: a large file in chunks
   {
     std::string log;
     AppendRecord(log, "put AAPL 189.5");
@@ -237,5 +242,6 @@ int main() {
            "ReplayFile() should reassemble a record spanning many chunks");
     std::remove(path);
   }
+  // END TEST EXTRA
   return 0;
 }

@@ -175,74 +175,87 @@ int main(int argc, char**) {
     return 0;
   }
 
-  // ---- Step 1: intern and name ----
   {
     using Interner = InternerA;  // your Interner
-    Interner in;
-    auto a = in.intern("AAPL"), m = in.intern("MSFT");
-    assert(a != m && in.intern("AAPL") == a &&
-           "intern() should give distinct ids and the same id for a repeat");
-    for (int i = 0; i < 1000; ++i) {
-      in.intern("S" + std::to_string(i));
+    // TEST 1: intern and name
+    {
+      Interner in;
+      auto a = in.intern("AAPL"), m = in.intern("MSFT");
+      assert(a != m && in.intern("AAPL") == a &&
+             "intern() should give distinct ids and the same id for a repeat");
+      for (int i = 0; i < 1000; ++i) {
+        in.intern("S" + std::to_string(i));
+      }
+      assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" &&
+             "name() should still return the original strings after growth");
     }
-    assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" &&
-           "name() should still return the original strings after growth");
+    // END TEST 1
   }
 
-  // ---- Step 2: no second copy, no allocation on a hit ----
   {
     using Interner = InternerB;  // your Interner
-    Interner in;
-    auto a = in.intern("apple"), b = in.intern("banana");
-    std::string s = "apple";
-    assert(in.intern(s) == a && a != b &&
-           "intern() should give distinct ids and the same id for a repeat");
-    std::vector<decltype(a)> ids;
-    for (int i = 0; i < 5000; ++i) {
-      ids.push_back(in.intern("k" + std::to_string(i)));  // force growth
+    // TEST 2: no second copy, no allocation on a hit
+    {
+      Interner in;
+      auto a = in.intern("apple"), b = in.intern("banana");
+      std::string s = "apple";
+      assert(in.intern(s) == a && a != b &&
+             "intern() should give distinct ids and the same id for a repeat");
+      std::vector<decltype(a)> ids;
+      for (int i = 0; i < 5000; ++i) {
+        ids.push_back(in.intern("k" + std::to_string(i)));  // force growth
+      }
+      for (int i = 0; i < 5000; ++i) {
+        assert(in.intern("k" + std::to_string(i)) == ids[i] &&
+               "intern() should find every string again after growth");
+      }
+      assert(in.name(a) == "apple" && in.name(b) == "banana" &&
+             in.intern("k4") == in.intern("k4") &&
+             "name() and intern() should stay stable after growth");
     }
-    for (int i = 0; i < 5000; ++i) {
-      assert(in.intern("k" + std::to_string(i)) == ids[i] &&
-             "intern() should find every string again after growth");
-    }
-    assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k4") == in.intern("k4") &&
-           "name() and intern() should stay stable after growth");
+    // END TEST 2
   }
 
-  // ---- Step 3: one arena of characters ----
   {
     using Interner = InternerC;  // your Interner
-    Interner c;
-    std::string big(40000, 'x');
-    auto id = c.intern(big);
-    for (int i = 0; i < 20000; ++i) {
-      c.intern("w" + std::to_string(i));
+    // TEST 3: one arena of characters
+    {
+      Interner c;
+      std::string big(40000, 'x');
+      auto id = c.intern(big);
+      for (int i = 0; i < 20000; ++i) {
+        c.intern("w" + std::to_string(i));
+      }
+      assert(c.name(id) == big && c.intern(big) == id &&
+             "name() should still return a large string after many interns");
     }
-    assert(c.name(id) == big && c.intern(big) == id &&
-           "name() should still return a large string after many interns");
+    // END TEST 3
   }
 
-  // ---- Extra: many threads, mostly lookups ----
   {
     using Interner = InternerConcurrent;  // your Interner
-    Interner in;
-    std::vector<std::thread> ts;
-    std::vector<std::vector<decltype(in.intern(""))>> got(4);
-    for (int t = 0; t < 4; ++t) {
-      ts.emplace_back([&, t] {
-        for (int i = 0; i < 2000; ++i) {
-          got[t].push_back(in.intern("s" + std::to_string(i % 500)));
-        }
-      });
+    // TEST EXTRA: many threads, mostly lookups
+    {
+      Interner in;
+      std::vector<std::thread> ts;
+      std::vector<std::vector<decltype(in.intern(""))>> got(4);
+      for (int t = 0; t < 4; ++t) {
+        ts.emplace_back([&, t] {
+          for (int i = 0; i < 2000; ++i) {
+            got[t].push_back(in.intern("s" + std::to_string(i % 500)));
+          }
+        });
+      }
+      for (auto& th : ts) {
+        th.join();
+      }
+      for (int t = 1; t < 4; ++t) {
+        assert(got[t] == got[0] && "intern() should give every thread the same ids");
+      }
+      assert(in.name(got[0][7]) == "s7" &&
+             "name() should return the string interned under concurrency");
     }
-    for (auto& th : ts) {
-      th.join();
-    }
-    for (int t = 1; t < 4; ++t) {
-      assert(got[t] == got[0] && "intern() should give every thread the same ids");
-    }
-    assert(in.name(got[0][7]) == "s7" &&
-           "name() should return the string interned under concurrency");
+    // END TEST EXTRA
   }
   return 0;
 }

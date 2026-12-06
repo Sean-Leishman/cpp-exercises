@@ -30,18 +30,24 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 // The static count() returns that number.
 
 int main() {
+  // TEST 1: count live objects
   {
-    Counter a;
-    Counter b = a;
-    Counter c = std::move(b);
-    assert(Counter::count() == 3 && "copies and moves should each count as a live object");
-    std::vector<Counter> v(10);
-    v.push_back(a);  // reallocation copies, then destroys the old elements
-    assert(Counter::count() == 14 && "count() should stay exact when a vector reallocates");
-    b = c;
-    assert(Counter::count() == 14 && "assignment should not change count()");
+    {
+      Counter a;
+      Counter b = a;
+      Counter c = std::move(b);
+      assert(Counter::count() == 3 && "copies and moves should each count as a live object");
+      std::vector<Counter> v(10);
+      v.push_back(a);  // reallocation copies, then destroys the old elements
+      assert(Counter::count() == 14 && "count() should stay exact when a vector reallocates");
+      b = c;
+      assert(Counter::count() == 14 && "assignment should not change count()");
+    }
+    assert(Counter::count() == 0 && "count() should return to 0 once every object is destroyed");
   }
-  assert(Counter::count() == 0 && "count() should return to 0 once every object is destroyed");
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -90,6 +96,7 @@ Test to add:
 ```cpp
 #include <thread>
 
+// TEST 2: thread-safe
 {
   std::vector<std::vector<Counter>> kept(4);
   std::vector<std::thread> threads;
@@ -110,6 +117,7 @@ Test to add:
   kept.clear();
   assert(Counter::count() == 0 && "count() should return to 0 once every object is destroyed");
 }
+// END TEST 2
 ```
 
 <details>
@@ -148,6 +156,7 @@ Expected shape: `template <class T> class Counted` with `static int alive()`, us
 Test to add:
 
 ```cpp
+// TEST 3: a separate count per type
 {
   struct Order : Counted<Order> {};
   struct Trade : Counted<Trade> {};
@@ -161,6 +170,7 @@ Test to add:
   assert(Order::alive() == 0 && Trade::alive() == 0 &&
          "alive() should return to 0 once every object is destroyed");
 }
+// END TEST 3
 ```
 
 <details>

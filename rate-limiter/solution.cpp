@@ -108,8 +108,8 @@ class ShardedLimiter {
 };
 
 int main() {
-  // ---- Step 1: one limiter ----
   using RateLimiter = TokenBucket;  // your RateLimiter
+  // TEST 1: one limiter
   // 10 per second, bursts of 3
   RateLimiter r(10, 3);
   assert(r.allow(0) && r.allow(0) && r.allow(0) &&
@@ -119,8 +119,9 @@ int main() {
   assert(r.allow(100) && "allow() should permit again once a request refills after 100 ms");
   assert(r.allow(1000) && r.allow(1000) && r.allow(1000) && !r.allow(1000) &&
          "allow() should cap refilled requests at the burst size of 3");
+  // END TEST 1
 
-  // ---- Step 2: one bucket per client ----
+  // TEST 2: one bucket per client
   {
     PerClientLimiter l(1, 1);
     assert(l.allow("a", 0) && !l.allow("a", 0) && l.allow("b", 0) &&
@@ -133,16 +134,18 @@ int main() {
     assert(l.allow("a", 1000) &&
            "allow() should treat an evicted client as new with a full bucket");
   }
+  // END TEST 2
 
-  // ---- Step 3: exact sliding window ----
+  // TEST 3: exact sliding window
   {
     SlidingWindow w(2, 1000);
     assert(w.allow(0) && w.allow(10) && !w.allow(999) &&
            "allow() should refuse a third request inside the 1000 ms window");
     assert(w.allow(1000) && "allow() should permit once the oldest request leaves the window");
   }
+  // END TEST 3
 
-  // ---- Extra: many threads ----
+  // TEST EXTRA: many threads
   {
     ShardedLimiter l(1000, 100);
     std::vector<std::thread> ts;
@@ -165,5 +168,6 @@ int main() {
     assert(total == 100 + 4 * 100 &&
            "allow() should grant each key exactly its limit across threads");
   }
+  // END TEST EXTRA
   return 0;
 }

@@ -7,7 +7,7 @@ Concurrency: condition variables, a full queue, clean shutdown. About 25 minutes
 | 1 | Thread-safe `push`; `pop` waits for an item | 0–8 |
 | 2 | A capacity: `push` waits while full | 8–14 |
 | 3 | `close()`: wake everyone, drain what's left, then report "closed" | 14–22 |
-| Extra | Close automatically when the last producer is gone (RAII) | spare time |
+| 4 | Close automatically when the last producer is gone (RAII) | 22–28 |
 | Extra | `pop` with a timeout; many consumers | spare time |
 
 Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
@@ -34,42 +34,48 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 // push(int) adds an item; pop() waits until there's an item, then returns it.
 
 int main() {
+  // TEST 1: push, and pop waits
   {
-    Queue q;
-    std::thread consumer([&] {
-      assert(q.pop() == 1 && q.pop() == 2 &&
-             "pop() should wait for and return items in push order");
-    });
-    // consumer is now waiting on an empty queue
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    q.push(1);
-    q.push(2);
-    consumer.join();
-  }
-  {
-    // 4 producers and 4 consumers, 1000 items each way
-    Queue q;
-    std::atomic<long> sum{0};
-    std::vector<std::thread> ts;
-    for (int p = 0; p < 4; ++p) {
-      ts.emplace_back([&] {
-        for (int i = 1; i <= 1000; ++i) {
-          q.push(i);
-        }
+    {
+      Queue q;
+      std::thread consumer([&] {
+        assert(q.pop() == 1 && q.pop() == 2 &&
+               "pop() should wait for and return items in push order");
       });
+      // consumer is now waiting on an empty queue
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      q.push(1);
+      q.push(2);
+      consumer.join();
     }
-    for (int c = 0; c < 4; ++c) {
-      ts.emplace_back([&] {
-        for (int i = 0; i < 1000; ++i) {
-          sum += q.pop();
-        }
-      });
+    {
+      // 4 producers and 4 consumers, 1000 items each way
+      Queue q;
+      std::atomic<long> sum{0};
+      std::vector<std::thread> ts;
+      for (int p = 0; p < 4; ++p) {
+        ts.emplace_back([&] {
+          for (int i = 1; i <= 1000; ++i) {
+            q.push(i);
+          }
+        });
+      }
+      for (int c = 0; c < 4; ++c) {
+        ts.emplace_back([&] {
+          for (int i = 0; i < 1000; ++i) {
+            sum += q.pop();
+          }
+        });
+      }
+      for (auto& t : ts) {
+        t.join();
+      }
+      assert(sum == 4L * 500500 && "pop() should deliver every pushed item exactly once");
     }
-    for (auto& t : ts) {
-      t.join();
-    }
-    assert(sum == 4L * 500500 && "pop() should deliver every pushed item exactly once");
   }
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -135,6 +141,7 @@ Replace the step 1 tests with these: a `Queue` now needs a capacity, so `Queue q
 #include <atomic>
 #include <chrono>
 
+// TEST 2: a capacity
 {
   {
     // the step 1 test, with a capacity
@@ -190,6 +197,7 @@ Replace the step 1 tests with these: a `Queue` now needs a capacity, so `Queue q
     p.join();
   }
 }
+// END TEST 2
 ```
 
 <details>
@@ -233,6 +241,7 @@ Tests to add:
 ```cpp
 #include <vector>
 
+// TEST 3: close()
 {
   {
     // 4 producers x 1000 items, 3 consumers; close after producers finish
@@ -285,6 +294,7 @@ Tests to add:
            "pop() should deliver items queued before close(), then nullopt");
   }
 }
+// END TEST 3
 ```
 
 <details>
@@ -334,7 +344,7 @@ Tests to add:
 
 ---
 
-## Extra — Close the queue automatically (RAII)
+## Step 4 — Close the queue automatically (RAII) (22–28 min)
 
 **Send:**
 
@@ -348,6 +358,7 @@ Tests to add:
 #include <memory>
 #include <stdexcept>
 
+// TEST 4: RAII producers close the queue
 {
   {
     Queue q(4);
@@ -398,6 +409,7 @@ Tests to add:
     assert(!q.push(2) && "a Producer destroyed by an exception should still close the queue");
   }
 }
+// END TEST 4
 ```
 
 If a test hangs on `join()`, the queue never closed.
@@ -446,6 +458,7 @@ If a test hangs on `join()`, the queue never closed.
 Test to add:
 
 ```cpp
+// TEST EXTRA: pop with a timeout
 {
   Queue q(1);
   bool closed = true;
@@ -455,6 +468,7 @@ Test to add:
   assert(!q.pop_for(std::chrono::milliseconds(20), &closed) && closed &&
          "pop_for() should return empty and report closed after close()");
 }
+// END TEST EXTRA
 ```
 
 <details>
@@ -496,5 +510,5 @@ Test to add:
 - **Step 1:** mutex + one condition variable; `wait` with a "not empty" predicate.
 - **Step 2:** a second condition variable, `not_full_`; each side notifies the other.
 - **Step 3:** `closed_` set under the mutex, checked by both predicates, `notify_all` on both in `close()`.
-- **Extra (RAII):** a `Producer` holding a `shared_ptr` whose deleter calls `close()`; copies share the count, the last one closes the queue.
+- **Step 4:** a `Producer` holding a `shared_ptr` whose deleter calls `close()`; copies share the count, the last one closes the queue.
 - **Extra:** `pop_for` using `wait_for`, telling timeout apart from closed.

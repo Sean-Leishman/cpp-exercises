@@ -31,13 +31,19 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 // subscribe(handler) registers a handler; publish(event) calls every handler, in subscribe order.
 
 int main() {
-  EventBus b;
-  std::vector<std::string> got;
-  b.subscribe([&](const std::string& e) { got.push_back("1:" + e); });
-  b.subscribe([&](const std::string& e) { got.push_back("2:" + e); });
-  b.publish("tick");
-  assert((got == std::vector<std::string>{"1:tick", "2:tick"}) &&
-         "publish() should call every handler in subscribe order");
+  // TEST 1: subscribe and publish
+  {
+    EventBus b;
+    std::vector<std::string> got;
+    b.subscribe([&](const std::string& e) { got.push_back("1:" + e); });
+    b.subscribe([&](const std::string& e) { got.push_back("2:" + e); });
+    b.publish("tick");
+    assert((got == std::vector<std::string>{"1:tick", "2:tick"}) &&
+           "publish() should call every handler in subscribe order");
+  }
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -76,6 +82,7 @@ Expected shape: `using Id = uint64_t;`, `Id subscribe(Handler)`, `void unsubscri
 Test to add:
 
 ```cpp
+// TEST 2: unsubscribe, even from inside a handler
 {
   EventBus b;
   std::vector<std::string> log;
@@ -92,6 +99,7 @@ Test to add:
   assert((log == std::vector<std::string>{"self", "third", "third"}) &&
          "unsubscribe() during publish() should skip removed handlers");
 }
+// END TEST 2
 ```
 
 This test passes even with the use-after-free described below. Build with `-fsanitize=address` to see it.
@@ -147,6 +155,7 @@ Expected shape: `[[nodiscard]] Subscription subscribe(Handler)`, where `EventBus
 Replace the step 1 and step 2 tests with this one: `subscribe` now returns a `[[nodiscard]]` `Subscription`, and there is no `unsubscribe(id)`. It also adds the RAII tests.
 
 ```cpp
+// TEST 3: an RAII subscription
 {
   {
     // the step 1 test, keeping each Subscription alive
@@ -193,6 +202,7 @@ Replace the step 1 and step 2 tests with this one: `subscribe` now returns a `[[
     }
   }  // bus destroyed first; subscription's destructor is still safe
 }
+// END TEST 3
 ```
 
 <details>
@@ -233,6 +243,7 @@ Test to add:
 #include <atomic>
 #include <thread>
 
+// TEST EXTRA: publish and subscribe from many threads
 {
   EventBus b;
   std::atomic<long> total{0};
@@ -252,6 +263,7 @@ Test to add:
   }
   assert(total == 4000 && "publish() should reach the handler once per call across threads");
 }
+// END TEST EXTRA
 ```
 
 <details>

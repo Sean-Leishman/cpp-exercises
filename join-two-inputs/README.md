@@ -40,11 +40,17 @@ struct Joined {
 // Return one Joined for every pair of rows with equal keys.
 
 int main() {
-  std::vector<Row> trades = {{1, "t1"}, {2, "t2"}, {4, "t4"}};
-  std::vector<Row> quotes = {{2, "q2"}, {3, "q3"}, {4, "q4"}, {5, "q5"}};
-  assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) &&
-         "Join() should return one row per key found in both inputs");
-  assert(Join({}, quotes).empty() && "Join() should return nothing when one input is empty");
+  // TEST 1: sorted inputs, unique keys
+  {
+    std::vector<Row> trades = {{1, "t1"}, {2, "t2"}, {4, "t4"}};
+    std::vector<Row> quotes = {{2, "q2"}, {3, "q3"}, {4, "q4"}, {5, "q5"}};
+    assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) &&
+           "Join() should return one row per key found in both inputs");
+    assert(Join({}, quotes).empty() && "Join() should return nothing when one input is empty");
+  }
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }
 ```
 
@@ -89,6 +95,7 @@ int main() {
 Test to add:
 
 ```cpp
+// TEST 2: duplicate keys
 {
   std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
   std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
@@ -98,6 +105,7 @@ Test to add:
   assert(mj.back() == (Joined{3, "d", "w"}) &&
          "Join() should end with the pair for the last key");
 }
+// END TEST 2
 ```
 
 <details>
@@ -155,6 +163,7 @@ Tests to add:
 #include <algorithm>
 #include <tuple>
 
+// TEST 3: unsorted inputs, hash join
 {
   auto Sorted = [](std::vector<Joined> v) {
     std::sort(v.begin(), v.end(), [](const Joined& a, const Joined& b) {
@@ -173,6 +182,7 @@ Tests to add:
   assert(Sorted(HashJoin(rs, ls)).size() == mj.size() &&
          "HashJoin() should give the same row count with inputs swapped");
 }
+// END TEST 3
 ```
 
 <details>
@@ -212,6 +222,7 @@ Tests to add:
 Test to add:
 
 ```cpp
+// TEST EXTRA: left outer join
 {
   std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
   std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
@@ -219,6 +230,7 @@ Test to add:
   assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right &&
          "LeftMergeJoin() should keep unmatched left rows with no right value");
 }
+// END TEST EXTRA
 ```
 
 <details>

@@ -126,47 +126,56 @@ std::vector<LeftJoined> LeftMergeJoin(const std::vector<Row>& l, const std::vect
 }
 
 int main() {
-  // ---- Step 1: sorted inputs, unique keys ----
   {
     auto Join = MergeJoinUnique;  // your Join
-    std::vector<Row> trades = {{1, "t1"}, {2, "t2"}, {4, "t4"}};
-    std::vector<Row> quotes = {{2, "q2"}, {3, "q3"}, {4, "q4"}, {5, "q5"}};
-    assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) &&
-           "Join() should return one row per key found in both inputs");
-    assert(Join({}, quotes).empty() && "Join() should return nothing when one input is empty");
+    // TEST 1: sorted inputs, unique keys
+    {
+      std::vector<Row> trades = {{1, "t1"}, {2, "t2"}, {4, "t4"}};
+      std::vector<Row> quotes = {{2, "q2"}, {3, "q3"}, {4, "q4"}, {5, "q5"}};
+      assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) &&
+             "Join() should return one row per key found in both inputs");
+      assert(Join({}, quotes).empty() && "Join() should return nothing when one input is empty");
+    }
+    // END TEST 1
   }
-  // ---- Step 2: duplicate keys ----
   {
     auto Join = MergeJoin;  // your Join
-    std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
-    std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
-    auto mj = Join(l, r);
-    // two 2s x three 2s, plus the 3
-    assert(mj.size() == 2 * 3 + 1 && "Join() should emit every pair of rows with equal keys");
-    assert(mj.back() == (Joined{3, "d", "w"}) &&
-           "Join() should end with the pair for the last key");
+    // TEST 2: duplicate keys
+    {
+      std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
+      std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
+      auto mj = Join(l, r);
+      // two 2s x three 2s, plus the 3
+      assert(mj.size() == 2 * 3 + 1 && "Join() should emit every pair of rows with equal keys");
+      assert(mj.back() == (Joined{3, "d", "w"}) &&
+             "Join() should end with the pair for the last key");
+    }
+    // END TEST 2
   }
-  // ---- Step 3: unsorted inputs, hash join ----
   {
     auto Join = MergeJoin;  // your Join (step 2); HashJoin is new
-    auto Sorted = [](std::vector<Joined> v) {
-      std::sort(v.begin(), v.end(), [](const Joined& a, const Joined& b) {
-        return std::tie(a.key, a.left, a.right) < std::tie(b.key, b.left, b.right);
-      });
-      return v;
-    };
-    std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
-    std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
-    auto mj = Join(l, r);
-    std::vector<Row> ls = {{3, "d"}, {2, "c"}, {1, "a"}, {2, "b"}};  // unsorted
-    std::vector<Row> rs = {{9, "q"}, {2, "z"}, {3, "w"}, {2, "x"}, {2, "y"}};
-    assert(Sorted(HashJoin(ls, rs)) == Sorted(mj) &&
-           "HashJoin() should match the merge join result on unsorted inputs");
-    // build side chosen by size
-    assert(Sorted(HashJoin(rs, ls)).size() == mj.size() &&
-           "HashJoin() should give the same row count with inputs swapped");
+    // TEST 3: unsorted inputs, hash join
+    {
+      auto Sorted = [](std::vector<Joined> v) {
+        std::sort(v.begin(), v.end(), [](const Joined& a, const Joined& b) {
+          return std::tie(a.key, a.left, a.right) < std::tie(b.key, b.left, b.right);
+        });
+        return v;
+      };
+      std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
+      std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
+      auto mj = Join(l, r);
+      std::vector<Row> ls = {{3, "d"}, {2, "c"}, {1, "a"}, {2, "b"}};  // unsorted
+      std::vector<Row> rs = {{9, "q"}, {2, "z"}, {3, "w"}, {2, "x"}, {2, "y"}};
+      assert(Sorted(HashJoin(ls, rs)) == Sorted(mj) &&
+             "HashJoin() should match the merge join result on unsorted inputs");
+      // build side chosen by size
+      assert(Sorted(HashJoin(rs, ls)).size() == mj.size() &&
+             "HashJoin() should give the same row count with inputs swapped");
+    }
+    // END TEST 3
   }
-  // ---- Extra: left outer join ----
+  // TEST EXTRA: left outer join
   {
     std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
     std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
@@ -174,5 +183,6 @@ int main() {
     assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right &&
            "LeftMergeJoin() should keep unmatched left rows with no right value");
   }
+  // END TEST EXTRA
   return 0;
 }

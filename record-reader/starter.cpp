@@ -46,10 +46,14 @@ void AppendRecord(std::string& log, std::string_view payload) {
 // TODO: write Parse(log): return every record's payload, in order.
 
 int main() {
+  // TEST 1: split the log into records
   std::string log;
   AppendRecord(log, "put AAPL 189.5");
   AppendRecord(log, "del MSFT");
   auto recs = Parse(log);
   assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT" &&
          "Parse() should return both records in order");
+  // END TEST 1
+
+  // Paste each later TEST block here, below END TEST 1.
 }

@@ -19,5 +19,5 @@ std::vector<Joined> Join(const std::vector<Row>& left, const std::vector<Row>& r
 int main() {
   std::vector<Row> trades = {{1, "t1"}, {2, "t2"}, {4, "t4"}};
   std::vector<Row> quotes = {{2, "q2"}, {3, "q3"}, {4, "q4"}, {5, "q5"}};
-  assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}));
+  assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) && "Join() should return one row per key found in both inputs");
 }

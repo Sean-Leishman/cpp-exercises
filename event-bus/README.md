@@ -38,9 +38,21 @@ int main() {
   b.subscribe([&](const std::string& e) { got.push_back("1:" + e); });
   b.subscribe([&](const std::string& e) { got.push_back("2:" + e); });
   b.publish("tick");
-  assert((got == std::vector<std::string>{"1:tick", "2:tick"}));
+  assert((got == std::vector<std::string>{"1:tick", "2:tick"}) && "publish() should call every handler in subscribe order");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- Where do the handlers live between `subscribe` and `publish`?
+- Store each `std::function` in a container, in subscribe order.
+- A `std::vector` of handlers; `publish` loops over it and calls each.
+
+**Watch for**
+- A handler that subscribes during `publish`: `push_back` can reallocate the vector the loop is walking.
+
+**Ask**
+- *A handler subscribes a new handler while `publish` is running. What happens?* `push_back` may reallocate the vector, which invalidates the loop's iterator and moves the `std::function` that's running. Undefined behaviour.
+- *Should a handler added during publish receive the current event?* A choice; most buses say no, which falls out naturally from looping over a snapshot.
 
 ---
 
@@ -64,11 +76,33 @@ Test to add:
   b.subscribe([&](const std::string&) { log.push_back("third"); });
   b.publish("1");
   b.publish("2");
-  assert((log == std::vector<std::string>{"self", "third", "third"}));
+  assert((log == std::vector<std::string>{"self", "third", "third"}) && "unsubscribe() during publish() should skip removed handlers");
 }
 ```
 
 This test passes even with the use-after-free described below. Build with `-fsanitize=address` to see it.
+
+**If stuck** (smallest nudge first)
+- What happens to the loop in `publish` when a handler erases an entry from the container it walks?
+- Loop over something that can't change underneath you, and don't let the running handler be destroyed mid-call.
+- Copy the ids first, look each one up again (skip it if gone), and copy the handler before calling it.
+
+**Watch for**
+- Erasing from the container inside the loop that walks it.
+- Calling the handler where it sits in the map (`it->second(e)`): a self-unsubscribe destroys the running `std::function` and its captures. Every test passes; AddressSanitizer reports heap-use-after-free.
+- Not knowing what a lambda's captures are or where they live.
+
+**Other solutions that are fine**
+- Loop over a copy of the handlers: simplest; a handler removed during publish may still be called once more in this round.
+- Mark and sweep (unsubscribe during publish only marks; publish erases afterwards): no copying, but needs a depth counter if a handler publishes from inside.
+- `std::list` with stable iterators: erasing another handler is fine, erasing the current one still breaks the loop.
+- Handlers held by `shared_ptr`: fixes the use-after-free, like copying the function.
+
+**Ask**
+- *`it->second(e)` passes the tests. Is it correct?* No: if that handler unsubscribes itself, `erase` destroys the function it is running inside, and it then reads its captures from freed memory.
+- *Why did the tests pass?* Freed memory isn't cleared, so the old values are still there until something reuses it. That's why sanitizers matter.
+- *A handler throws. What should `publish` do?* A choice to make explicit: stop and propagate (later handlers miss the event), or catch, carry on, and report the errors afterwards.
+- *A handler calls `publish` from inside a handler. Is that allowed?* With a snapshot it works, but deep recursion is possible; some buses queue events published from inside a handler.
 
 ### Step 3: an RAII subscription
 
@@ -87,12 +121,39 @@ Tests to add:
     b.publish("a");
   }  // subscription dropped
   b.publish("b");
-  assert((got == std::vector<std::string>{"a"}));
+  assert((got == std::vector<std::string>{"a"}) && "dropping the Subscription should unsubscribe its handler");
 
   EventBus::Subscription outlives;
   { EventBus tmp; outlives = tmp.subscribe([](const std::string&) {}); }
 }  // bus destroyed first; subscription's destructor is still safe
 ```
+
+**If stuck** (smallest nudge first)
+- Which object's lifetime should decide when the handler goes away?
+- RAII: hand back an object whose destructor unsubscribes; make it move-only so exactly one owner does it.
+- Hold a `weak_ptr` to the bus's state plus the id; the destructor locks it and removes the id if the bus still exists.
+
+**Watch for**
+- A raw pointer to the bus inside `Subscription`: it dangles when the bus is destroyed first.
+- A move that doesn't empty the source: the moved-from `Subscription` unsubscribes too.
+
+**Ask**
+- *A class captures `this` in its handler and stores the `Subscription` as a member. Where should the member go?* Last, so it's destroyed first (members are destroyed in reverse order of declaration) and the handler can't run while the other members are being torn down.
+- *Why `weak_ptr` to the bus, not a raw pointer?* A `Subscription` can outlive the bus; with a `weak_ptr` its destructor finds the bus gone and does nothing.
+
+### Extra: `publish` and `subscribe` from many threads
+
+**If stuck** (smallest nudge first)
+- Which part of `publish` actually needs the lock?
+- Only reading the handler set needs it; calling the handlers must happen without it.
+- Take a snapshot under the lock; `subscribe` and unsubscribe copy the map, change the copy and swap it in.
+
+**Watch for**
+- Calling handlers while holding a lock.
+
+**Ask**
+- *Why not just hold the lock while calling the handlers?* A handler that subscribes, unsubscribes or publishes would try to take the same lock: deadlock (or undefined behaviour with a non-recursive mutex). Holding it also serialises every publisher.
+- *After `unsubscribe()` returns, can another thread still call that handler?* Yes, if it took its snapshot just before. The real fix is making unsubscribe wait for publishes already in flight.
 
 ---
 
@@ -100,41 +161,7 @@ Tests to add:
 
 [`solution.cpp`](solution.cpp): one class per step (`BusA`, `BusB`, `Bus`), templated on the event type and tested with `int` and `std::string` events; `Bus` also covers the extra. The tests above are adapted to the starter's `EventBus` with string events.
 
-- **Step 1:** a `std::vector<std::function<...>>`; `publish` loops and calls each.
-- **Step 2:** a `std::map<Id, handler>`. `publish` copies the ids first, looks each up again (skipping any removed earlier in this publish), and **copies the handler before calling it**. Calling `it->second(e)` in place is a use-after-free when the handler unsubscribes itself: `erase` destroys the `std::function`, and its captures, while it is still running.
-- **Step 3:** a move-only `Subscription` holding a `weak_ptr` to the bus's state and an id. Its destructor locks the `weak_ptr` and removes the id if the bus still exists.
-- **Extra:** copy-on-write. `subscribe` and unsubscribe lock, copy the map, change the copy and swap it in. `publish` takes a snapshot under the lock and calls handlers without it.
-
-Other designs that are fine:
-
-| Design | Trade-off |
-| --- | --- |
-| Loop over a copy of the ids (solution) | Handlers removed during publish are skipped; handlers added during publish wait for the next one |
-| Loop over a copy of the handlers | Simplest; a handler removed during publish may still be called once more in this round |
-| Mark and sweep: unsubscribe during publish only marks; publish erases afterwards | No copying, but needs a depth counter if a handler publishes again from inside |
-| `std::list` with stable iterators | Erasing another handler is fine, erasing the current one still breaks the loop |
-
----
-
-## 4. What you may run into
-
-**Common mistakes**
-- Erasing from the container inside the loop that walks it.
-- Calling the handler where it sits in the map (`it->second(e)`). Every test passes, because freed memory keeps its old bytes until reused; AddressSanitizer reports heap-use-after-free.
-- Calling handlers while holding a lock.
-- Not knowing what a lambda's captures are or where they live.
-
-**Questions and answers**
-- *A handler subscribes a new handler while step 1's `publish` is running. What happens?* `push_back` may reallocate the vector, which invalidates the loop's iterator and moves the `std::function` that's running. Undefined behaviour.
-- *Should a handler added during publish receive the current event?* A choice; most buses say no, which falls out naturally from looping over a snapshot.
-- *`it->second(e)` passes the tests. Is it correct?* No: if that handler unsubscribes itself, `erase` destroys the function it is running inside, and it then reads its captures from freed memory.
-- *Why did the tests pass?* Freed memory isn't cleared, so the old values are still there until something reuses it. That's why sanitizers matter.
-- *A handler throws. What should `publish` do?* A choice to make explicit: stop and propagate (later handlers miss the event), or catch, carry on, and report the errors afterwards.
-- *A handler calls `publish` from inside a handler. Is that allowed?* With a snapshot it works, but deep recursion is possible; some buses queue events published from inside a handler.
-- *A class captures `this` in its handler and stores the `Subscription` as a member. Where should the member go?* Last, so it's destroyed first (members are destroyed in reverse order of declaration) and the handler can't run while the other members are being torn down.
-- *Why `weak_ptr` to the bus, not a raw pointer?* A `Subscription` can outlive the bus; with a `weak_ptr` its destructor finds the bus gone and does nothing.
-- *Why not just hold the lock while calling the handlers?* A handler that subscribes, unsubscribes or publishes would try to take the same lock: deadlock (or undefined behaviour with a non-recursive mutex). Holding it also serialises every publisher.
-- *After `unsubscribe()` returns, can another thread still call that handler?* Yes, if it took its snapshot just before. The real fix is making unsubscribe wait for publishes already in flight.
-
-**Extras, if there's time**
-- Many threads publishing, subscribing and unsubscribing at once (in the solution): snapshot under the lock, call handlers without it, copy-on-write for changes.
+- **Step 1:** a vector of `std::function`; `publish` calls each.
+- **Step 2:** a `std::map<Id, handler>`; `publish` walks a copy of the ids and copies each handler before calling it.
+- **Step 3:** a move-only `Subscription` holding a `weak_ptr` to the bus's state and an id.
+- **Extra:** copy-on-write map; `publish` snapshots under the lock and calls handlers without it.

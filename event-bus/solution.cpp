@@ -115,7 +115,7 @@ int main() {
     b.subscribe([&](int x) { sum += x; });
     b.subscribe([&](int x) { sum += 10 * x; });
     b.publish(2);
-    assert(sum == 22);
+    assert(sum == 22 && "publish() should call every subscribed handler");
   }
   {
     BusB<int> b;
@@ -126,7 +126,7 @@ int main() {
     b.subscribe([&](int) { log.push_back("third"); });
     b.publish(1);
     b.publish(2);
-    assert((log == std::vector<std::string>{"self", "third", "third"}));
+    assert((log == std::vector<std::string>{"self", "third", "third"}) && "unsubscribe() during publish() should skip removed handlers");
   }
   {
     Bus<std::string> b;
@@ -136,7 +136,7 @@ int main() {
       b.publish("a");
     }  // subscription dropped
     b.publish("b");
-    assert((got == std::vector<std::string>{"a"}));
+    assert((got == std::vector<std::string>{"a"}) && "dropping the Subscription should unsubscribe its handler");
 
     Bus<std::string>::Subscription outlives;
     { Bus<std::string> tmp; outlives = tmp.subscribe([](const std::string&) {}); }
@@ -154,7 +154,7 @@ int main() {
         }
       });
     for (auto& t : ts) t.join();
-    assert(total == 4000);
+    assert(total == 4000 && "publish() should reach the handler once per call across threads");
   }
   return 0;
 }

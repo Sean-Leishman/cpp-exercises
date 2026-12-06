@@ -18,5 +18,5 @@ int main() {
   b.subscribe([&](const std::string& e) { got.push_back("1:" + e); });
   b.subscribe([&](const std::string& e) { got.push_back("2:" + e); });
   b.publish("tick");
-  assert((got == std::vector<std::string>{"1:tick", "2:tick"}));
+  assert((got == std::vector<std::string>{"1:tick", "2:tick"}) && "publish() should call every handler in subscribe order");
 }

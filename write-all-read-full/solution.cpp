@@ -102,9 +102,9 @@ int main() {
     sink.append(static_cast<const char*>(p), k);
     return static_cast<ssize_t>(k);
   };
-  assert(!WriteAll(-1, "hello, durable world", flaky) && sink == "hello, durable world");
+  assert(!WriteAll(-1, "hello, durable world", flaky) && sink == "hello, durable world" && "WriteAll() should write every byte despite short writes and EINTR");
   WriteFn broken = [](int, const void*, size_t) -> ssize_t { errno = ENOSPC; return -1; };
-  assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device);
+  assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device && "WriteAll() should report a failed write's errno");
 
   std::string src = "0123456789";
   size_t pos = 0;
@@ -115,20 +115,20 @@ int main() {
     return static_cast<ssize_t>(k);
   };
   std::string got;
-  assert(!ReadFull(-1, got, 8, trickle) && got == "01234567");
-  assert(!ReadFull(-1, got, 8, trickle) && got == "89");  // end of file: short, not an error
+  assert(!ReadFull(-1, got, 8, trickle) && got == "01234567" && "ReadFull() should keep reading until n bytes arrive");
+  assert(!ReadFull(-1, got, 8, trickle) && got == "89" && "ReadFull() should return a short read at end of file, not an error");
 
   // C: real files
   char dir_template[] = "/tmp/writeall_test_XXXXXX";
   std::string dir = ::mkdtemp(dir_template);
-  assert(!WriteFileAtomically(dir, "config", "v1"));
-  assert(!WriteFileAtomically(dir, "config", "version two"));
+  assert(!WriteFileAtomically(dir, "config", "v1") && "WriteFileAtomically() should create a new file");
+  assert(!WriteFileAtomically(dir, "config", "version two") && "WriteFileAtomically() should replace an existing file");
   std::error_code ec;
   File f = File::Open(dir + "/config", O_RDONLY, ec);
-  assert(!ec && f);
-  assert(!ReadFull(f.fd(), got, 100) && got == "version two");
+  assert(!ec && f && "File::Open() should open the written file");
+  assert(!ReadFull(f.fd(), got, 100) && got == "version two" && "ReadFull() should read back the replaced contents");
   File moved = std::move(f);
-  assert(!f && moved && !moved.Close() && !moved);
+  assert(!f && moved && !moved.Close() && !moved && "moving a File should transfer the fd, and Close() should release it");
   ::unlink((dir + "/config").c_str());
   ::rmdir(dir.c_str());
   return 0;

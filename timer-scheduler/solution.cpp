@@ -177,9 +177,9 @@ int main() {
     s.schedule(5, [&] { ran.push_back(2); });
     s.schedule(10, [&] { ran.push_back(3); });
     s.run_due(4);
-    assert(ran.empty());
+    assert(ran.empty() && "run_due() should not run timers that are not yet due");
     s.run_due(10);
-    assert((ran == std::vector<int>{2, 1, 3}));
+    assert((ran == std::vector<int>{2, 1, 3}) && "run_due() should run earliest first, ties in schedule order");
   }
   // Stage B: cancel, and a callback that cancels another and schedules itself again
   {
@@ -189,10 +189,10 @@ int main() {
     s.schedule(1, [&] { ran.push_back(1); s.cancel(b); s.schedule(3, [&] { ran.push_back(9); }); });
     b = s.schedule(2, [&] { ran.push_back(2); });
     Id c = s.schedule(2, [&] { ran.push_back(3); });
-    assert(s.cancel(c) && !s.cancel(c));
+    assert(s.cancel(c) && !s.cancel(c) && "cancel() should succeed once and then return false");
     s.run_due(5);
-    assert((ran == std::vector<int>{1, 9}));
-    assert(s.size() == 0);
+    assert((ran == std::vector<int>{1, 9}) && "run_due() should honour cancels and schedules made by callbacks");
+    assert(s.size() == 0 && "size() should be 0 once every timer has run or been cancelled");
   }
   // Stage C: handle cancels on destruction; release() keeps the timer; scheduler can die first
   {
@@ -202,11 +202,11 @@ int main() {
     auto keep = s.schedule(1, [&] { ++fired; });
     auto moved = std::move(keep);                   // ownership moves; still one timer
     s.run_due(1);
-    assert(fired == 1);
+    assert(fired == 1 && "~TimerHandle() should cancel; a moved handle should keep its timer");
     auto r = s.schedule(2, [&] { ++fired; });
     r.release();
     s.run_due(2);
-    assert(fired == 2);
+    assert(fired == 2 && "release() should keep the timer after the handle is gone");
   }
   {
     TimerHandle outlives;
@@ -224,7 +224,7 @@ int main() {
       s.cancel(x);
       std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
-    assert((order == std::vector<int>{1, 2}));
+    assert((order == std::vector<int>{1, 2}) && "schedule_in() should fire in time order and skip cancelled timers");
   }
   return 0;
 }

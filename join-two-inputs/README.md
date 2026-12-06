@@ -39,9 +39,25 @@ std::vector<Joined> Join(const std::vector<Row>& left, const std::vector<Row>& r
 int main() {
   std::vector<Row> trades = {{1, "t1"}, {2, "t2"}, {4, "t4"}};
   std::vector<Row> quotes = {{2, "q2"}, {3, "q3"}, {4, "q4"}, {5, "q5"}};
-  assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}));
+  assert((Join(trades, quotes) == std::vector<Joined>{{2, "t2", "q2"}, {4, "t4", "q4"}}) && "Join() should return one row per key found in both inputs");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- Both inputs are sorted: if the left key is smaller than the right key, can that left row match anything further right?
+- Two indices, one per input, that only ever move forward.
+- Advance whichever side has the smaller key; on equal keys emit and advance both.
+
+**Watch for**
+- Not moving past the nested loop when told the inputs are sorted.
+
+**Other solutions that are fine**
+- Nested loop: O(n×m), correct; then ask "both are sorted: can you do better?"
+- Binary-search each left key in the right input: O(n log m), good when one side is tiny.
+
+**Ask**
+- *What does the merge join cost?* O(n + m): each step moves one pointer forward and neither ever goes back. Memory beyond the output is constant.
+- *A key appears twice on the left and three times on the right. What does your code output?* Leads straight into step 2.
 
 ---
 
@@ -57,9 +73,23 @@ Test to add (the solution calls this `MergeJoin`; here it is `Join`):
 std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
 std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
 auto mj = Join(l, r);
-assert(mj.size() == 2 * 3 + 1);  // two 2s x three 2s, plus the 3
-assert(mj.back() == (Joined{3, "d", "w"}));
+assert(mj.size() == 2 * 3 + 1 && "Join() should emit every pair of rows with equal keys");  // two 2s x three 2s, plus the 3
+assert(mj.back() == (Joined{3, "d", "w"}) && "Join() should end with the pair for the last key");
 ```
+
+**If stuck** (smallest nudge first)
+- Key 2 appears twice on the left and three times on the right: how many rows should come out, and how many does your loop emit?
+- On equal keys, work with the whole run of that key on each side, not single rows.
+- Find where each run ends, emit every pair from the two runs, then jump both indices to the run ends.
+
+**Watch for**
+- Advancing both pointers after one match: one pair per run of duplicates instead of every pair.
+- Advancing only one side and rescanning without resetting the other.
+- An off-by-one at the end of a run.
+
+**Ask**
+- *Two runs of 10,000 equal keys each. How big is the output?* 100 million rows: a join's output can be much bigger than its inputs. That's why databases estimate join sizes before choosing a plan.
+- *How would you return results without holding them all in memory?* An iterator or a callback per row, streaming them out.
 
 ### Step 3: unsorted inputs
 
@@ -82,9 +112,47 @@ static std::vector<Joined> Sorted(std::vector<Joined> v) {
 
 std::vector<Row> ls = {{3, "d"}, {2, "c"}, {1, "a"}, {2, "b"}};  // unsorted
 std::vector<Row> rs = {{9, "q"}, {2, "z"}, {3, "w"}, {2, "x"}, {2, "y"}};
-assert(Sorted(HashJoin(ls, rs)) == Sorted(mj));
-assert(Sorted(HashJoin(rs, ls)).size() == mj.size());  // build side chosen by size
+assert(Sorted(HashJoin(ls, rs)) == Sorted(mj) && "HashJoin() should match the merge join result on unsorted inputs");
+assert(Sorted(HashJoin(rs, ls)).size() == mj.size() && "HashJoin() should give the same row count with inputs swapped");  // build side chosen by size
 ```
+
+**If stuck** (smallest nudge first)
+- Without sorted order, how do you find the rows with a given key without scanning the whole other input?
+- Put one input in a hash table keyed by key, then stream the other past it.
+- Build an `unordered_map<int, vector<...>>` on the smaller input, probe with the larger, and keep `left`/`right` the right way round.
+
+**Watch for**
+- Choosing the build side by size but not swapping `left`/`right` back in the output.
+
+**Other solutions that are fine**
+- Sort both inputs, then merge join: O(n log n), but output comes out sorted and memory can stay small with an external sort.
+- `std::unordered_multimap` for the table: same idea, different container.
+
+**Ask**
+- *Hash join or sort then merge: how do you choose?* Hash join is O(n + m) and needs the smaller side in memory. Sort-merge costs O(n log n) to sort but needs little memory, produces sorted output, and is free if the inputs are already sorted (an index, or files sorted by key). If neither fits in memory, both have disk-based versions (grace hash join, external sort).
+- *Why build the table on the smaller side?* Memory is proportional to the build side, and probing is a streaming pass over the bigger one.
+
+### Extra: left outer join
+
+> Keep left rows that have no match, with an empty right value.
+
+Test to add:
+
+```cpp
+auto lj = LeftMergeJoin(l, r);
+assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right && "LeftMergeJoin() should keep unmatched left rows with no right value");
+```
+
+**If stuck** (smallest nudge first)
+- What should the output row hold for a left row that matches nothing?
+- The right value becomes optional.
+- In the step 2 merge, when a left key has no run on the right, emit each of its rows with `nullopt`.
+
+**Watch for**
+- Skipping left rows whose run on the right is empty: that's the inner join again.
+
+**Ask**
+- *Which join does SQL use for a query with WHERE on an indexed column?* Often a nested-loop join using the index: for each row on one side, an index lookup on the other.
 
 ---
 
@@ -92,35 +160,7 @@ assert(Sorted(HashJoin(rs, ls)).size() == mj.size());  // build side chosen by s
 
 [`solution.cpp`](solution.cpp): one function per step (`MergeJoinUnique`, `MergeJoin`, `HashJoin`) plus the extra, all tested in its `main()`.
 
-- **Step 1:** two pointers; advance whichever side has the smaller key, emit and advance both on equal keys. O(n + m), constant memory beyond the output.
-- **Step 2:** on equal keys, find the end of the run of that key on each side, emit every pair from the two runs, then jump both pointers to the run ends.
-- **Step 3:** build an `unordered_map<int, vector<const string*>>` on the smaller input, then stream the larger one past it, keeping `left`/`right` the right way round whichever side was built.
-- **Extra:** `LeftMergeJoin` returns `std::optional<std::string>` for the right side and emits the left row with `nullopt` when its run on the right is empty.
-
-Other designs that are fine: for step 1, a nested loop (O(n×m): correct, then ask "both are sorted: can you do better?") or binary-searching each left key in the right input (O(n log m), good when one side is tiny); for step 3, sort both inputs then merge join (O(n log n), but the output comes out sorted and memory can stay small using an external sort), or `std::unordered_multimap` for the table.
-
----
-
-## 4. What you may run into
-
-**Common mistakes**
-- Not moving past the nested loop when told the inputs are sorted.
-- Advancing both pointers after one match: outputs one pair per run of duplicates instead of every pair.
-- Advancing only one side and rescanning without resetting the other.
-- An off-by-one at the end of a run.
-
-**Questions and answers**
-- *What does the merge join cost?* O(n + m): each step moves one pointer forward and neither ever goes back. Memory beyond the output is constant.
-- *Two runs of 10,000 equal keys each. How big is the output?* 100 million rows: a join's output can be much bigger than its inputs. That's why databases estimate join sizes before choosing a plan.
-- *How would you return results without holding them all in memory?* An iterator or a callback per row, streaming them out.
-- *Hash join or sort then merge: how do you choose?* Hash join is O(n + m) and needs the smaller side in memory. Sort-merge costs O(n log n) to sort but needs little memory, produces sorted output, and is free if the inputs are already sorted (an index, or files sorted by key). If neither fits in memory, both have disk-based versions (grace hash join, external sort).
-- *Why build the table on the smaller side?* Memory is proportional to the build side, and probing is a streaming pass over the bigger one.
-
-**Extras, if there's time**
-- Left outer join: keep left rows that have no match, with an empty right value (in the solution). Test:
-
-  ```cpp
-  auto lj = LeftMergeJoin(l, r);
-  assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right);
-  ```
-- *Which join does SQL use for a query with WHERE on an indexed column?* Often a nested-loop join using the index: for each row on one side, an index lookup on the other.
+- **Step 1:** two pointers; advance the smaller key, emit and advance both on equal keys.
+- **Step 2:** on equal keys, emit every pair from the two runs, then jump to the run ends.
+- **Step 3:** hash table on the smaller input, stream the larger past it.
+- **Extra:** `LeftMergeJoin` emits unmatched left rows with a `nullopt` right side.

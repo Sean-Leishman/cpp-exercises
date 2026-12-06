@@ -24,6 +24,6 @@ int main() {
     sink.append(static_cast<const char*>(p), k);
     return static_cast<ssize_t>(k);
   };
-  assert(!WriteAll(-1, "hello, durable world", slow));
-  assert(sink == "hello, durable world");
+  assert(!WriteAll(-1, "hello, durable world", slow) && "WriteAll() should succeed despite short writes");
+  assert(sink == "hello, durable world" && "WriteAll() should write every byte despite short writes");
 }

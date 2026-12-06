@@ -42,9 +42,21 @@ int main() {
     if (++calls < 3) return std::unexpected(Error{true, "busy"});
     return 42;
   };
-  assert(Retry(flaky, 5) == 42 && calls == 3);
+  assert(Retry(flaky, 5) == 42 && calls == 3 && "Retry() should return the value after two retryable failures");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- *If the last attempt fails too, what should the caller get back?*
+- A `std::expected` is false when it holds an error: keep calling while it's false and attempts remain.
+- Call once before the loop, retry from attempt 1, and return whatever the last call gave.
+
+**Watch for**
+- Returning a bare `false` instead of the last error.
+
+**Ask**
+- *If every attempt fails, what should it return?* The last error, so the caller sees why it failed. Returning a bare `false` loses that.
+- *1,000 clients each retry instantly against an overloaded service. What happens?* They hammer it harder (a retry storm), so wait between attempts.
 
 ---
 
@@ -78,11 +90,25 @@ std::vector<ms> slept;
 calls = 0;
 auto always_busy = [&]() -> Result { ++calls; return std::unexpected(Error{true, "busy"}); };
 Backoff b{ms(100), ms(1000)};
-assert(!Retry(always_busy, 6, b, rng, [&](ms d) { slept.push_back(d); }));
-assert(calls == 6 && slept.size() == 5);
+assert(!Retry(always_busy, 6, b, rng, [&](ms d) { slept.push_back(d); }) && "Retry() should fail when every attempt is busy");
+assert(calls == 6 && slept.size() == 5 && "Retry() should try 6 times and sleep only between attempts");
 for (size_t k = 0; k < slept.size(); ++k)
-  assert(slept[k] >= ms(0) && slept[k] <= std::min(ms(100 << k), ms(1000)));
+  assert(slept[k] >= ms(0) && slept[k] <= std::min(ms(100 << k), ms(1000)) && "Retry() should keep each delay within [0, min(base * 2^k, cap)]");
 ```
+
+**If stuck** (smallest nudge first)
+- *If 1,000 clients all wait exactly the same time, when do they retry?*
+- Double the wait each attempt up to a cap, then pick a random wait between 0 and that.
+- `min(cap, base << attempt)`, then a `uniform_int_distribution` over `[0, that]`; call the passed-in `sleep` before each retry.
+
+**Watch for**
+- No cap, so the delay grows to hours or the shift overflows.
+- No jitter, so clients that failed together retry together.
+- Calling `std::this_thread::sleep_for` directly, so the tests take minutes.
+
+**Ask**
+- *Why the randomness?* Clients that failed at the same moment would otherwise retry at the same moments too, in synchronised waves. Jitter spreads them out. "Full jitter" (uniform between 0 and the backoff) spreads load best.
+- *How do you test this without waiting?* Pass the sleep function (and the clock, and the random generator) in; tests record what it would have slept.
 
 ### Step 3: a deadline, and errors not worth retrying
 
@@ -97,12 +123,54 @@ ms fake_now{0};
 auto now = [&] { return fake_now; };
 auto sleep = [&](ms d) { fake_now += d; };
 calls = 0;
-assert(!Retry(always_busy, b, rng, sleep, now, ms(3000)));
-assert(fake_now < ms(3000) && calls >= 2);
+assert(!Retry(always_busy, b, rng, sleep, now, ms(3000)) && "Retry() should fail once the deadline is reached");
+assert(fake_now < ms(3000) && calls >= 2 && "Retry() should stop before the deadline after retrying");
 calls = 0;
 auto permanent = [&]() -> Result { ++calls; return std::unexpected(Error{false, "bad request"}); };
-assert(!Retry(permanent, b, rng, sleep, now, ms(1'000'000)) && calls == 1);
+assert(!Retry(permanent, b, rng, sleep, now, ms(1'000'000)) && calls == 1 && "Retry() should not retry a permanent error");
 ```
+
+**If stuck** (smallest nudge first)
+- *Which failures could succeed if you tried again, and which never will?*
+- Check `retryable` before waiting, and check the clock before sleeping rather than after.
+- Return at once on success or a permanent error; return if `now() + wait >= deadline`.
+
+**Watch for**
+- Retrying everything forever, including errors that will fail the same way.
+- Sleeping first and checking the deadline afterwards, so the last wait lands past it.
+- Never asking whether the operation is safe to repeat.
+
+**Ask**
+- *Which errors should you retry?* Ones that might succeed later: timeouts, "busy" or "unavailable", a dropped connection. Not ones that will fail the same way: bad input, permission denied, not found. Retrying those just wastes time and load.
+- *Is it safe to retry a request that timed out?* Only if it's idempotent: the first attempt may have succeeded and only the reply was lost. Retrying "debit £100" could debit twice; fix it with an idempotency key the server deduplicates on.
+- *Why a deadline as well as an attempt limit?* The caller cares about total time, not attempt counts; backoff makes later attempts slower. Many systems pass the deadline down to the service so it can give up too.
+
+### Extra: cancellation from another thread
+
+Cancellation from another thread (in the solution). Expected shape: `Result RetryCancellable(op, const Backoff& b, std::mt19937& rng, std::stop_token st)`. Test: request a stop during a 5-second backoff and check it returns at once.
+
+```cpp
+#include <stop_token>
+#include <thread>
+
+std::stop_source src;
+Result res = 0;
+std::thread t([&] { res = RetryCancellable(always_busy, Backoff{ms(5000), ms(5000)}, rng, src.get_token()); });
+std::this_thread::sleep_for(ms(50));
+auto start = std::chrono::steady_clock::now();
+src.request_stop();
+t.join();
+assert(!res && res.error().msg == "cancelled" && "RetryCancellable() should return a cancelled error on stop");
+assert(std::chrono::steady_clock::now() - start < ms(1000) && "RetryCancellable() should wake at once on stop, not after 5 s");
+```
+
+**If stuck** (smallest nudge first)
+- *While the thread sleeps through a 5-second backoff, how could anyone wake it?*
+- A plain sleep can't be interrupted; a condition-variable wait can.
+- `condition_variable_any::wait_for(lk, st, wait, pred)` returns early on stop; then return a "cancelled" error.
+
+**Watch for**
+- A plain `sleep_for` that blocks shutdown for seconds.
 
 ---
 
@@ -110,45 +178,7 @@ assert(!Retry(permanent, b, rng, sleep, now, ms(1'000'000)) && calls == 1);
 
 [`solution.cpp`](solution.cpp): one function per step (`RetryA`, `RetryB`, `RetryC`) plus the extra, all tested in its `main()`.
 
-- **Step 1:** call once, then loop `for (int i = 1; i < attempts && !r; ++i) r = op();` and return the last result, so a failure carries the last error.
-- **Step 2:** `Backoff::delay` computes `min(cap, base << min(attempt, 30))` and picks uniformly in `[0, that]` ("full jitter"). Sleep `delay(i - 1)` before each retry.
-- **Step 3:** return at once on success or a non-retryable error; before sleeping, return if `now() + wait >= deadline` (the next try would land past it).
-- **Extra:** `RetryCancellable` takes a `std::stop_token` and sleeps with `condition_variable_any::wait_for(lk, st, wait, pred)`, which returns early on stop; it then returns a "cancelled" error.
-
----
-
-## 4. What you may run into
-
-**Common mistakes**
-- Retrying everything forever.
-- No cap, so the delay grows to hours or the shift overflows.
-- No jitter, so clients that failed together retry together.
-- Calling `std::this_thread::sleep_for` directly, so the tests take minutes.
-- Never asking whether the operation is safe to repeat.
-
-**Questions and answers**
-- *If every attempt fails, what should it return?* The last error, so the caller sees why it failed. Returning a bare `false` loses that.
-- *1,000 clients each retry instantly against an overloaded service. What happens?* They hammer it harder (a retry storm), so wait between attempts.
-- *Why the randomness?* Clients that failed at the same moment would otherwise retry at the same moments too, in synchronised waves. Jitter spreads them out. "Full jitter" (uniform between 0 and the backoff) spreads load best.
-- *How do you test this without waiting?* Pass the sleep function (and the clock, and the random generator) in; tests record what it would have slept.
-- *Which errors should you retry?* Ones that might succeed later: timeouts, "busy" or "unavailable", a dropped connection. Not ones that will fail the same way: bad input, permission denied, not found. Retrying those just wastes time and load.
-- *Is it safe to retry a request that timed out?* Only if it's idempotent: the first attempt may have succeeded and only the reply was lost. Retrying "debit £100" could debit twice; fix it with an idempotency key the server deduplicates on.
-- *Why a deadline as well as an attempt limit?* The caller cares about total time, not attempt counts; backoff makes later attempts slower. Many systems pass the deadline down to the service so it can give up too.
-
-**Extras, if there's time**
-- Cancellation from another thread (in the solution): a sleep that can be woken (a condition variable, `std::stop_token` in C++20), not a plain `sleep_for` that blocks shutdown for seconds. Expected shape: `Result RetryCancellable(op, const Backoff& b, std::mt19937& rng, std::stop_token st)`. Test: request a stop during a 5-second backoff and check it returns at once.
-
-  ```cpp
-  #include <stop_token>
-  #include <thread>
-
-  std::stop_source src;
-  Result res = 0;
-  std::thread t([&] { res = RetryCancellable(always_busy, Backoff{ms(5000), ms(5000)}, rng, src.get_token()); });
-  std::this_thread::sleep_for(ms(50));
-  auto start = std::chrono::steady_clock::now();
-  src.request_stop();
-  t.join();
-  assert(!res && res.error().msg == "cancelled");
-  assert(std::chrono::steady_clock::now() - start < ms(1000));  // woke immediately, not after 5 s
-  ```
+- **Step 1:** call once, retry while it fails, return the last result.
+- **Step 2:** full jitter: a uniform delay in `[0, min(cap, base << attempt)]` before each retry.
+- **Step 3:** stop on success or a permanent error, or before a wait that would cross the deadline.
+- **Extra:** wait on a `condition_variable_any` with a `std::stop_token`, so a stop wakes it at once.

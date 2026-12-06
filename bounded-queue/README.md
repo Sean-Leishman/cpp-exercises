@@ -19,6 +19,7 @@ Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output m
 
 ```cpp
 #include <cassert>
+#include <chrono>
 #include <deque>
 #include <thread>
 
@@ -38,12 +39,31 @@ class Queue {
 // ---- Tests ----
 int main() {
   Queue q;
-  std::thread consumer([&] { assert(q.pop() == 1 && q.pop() == 2); });
+  std::thread consumer([&] { assert(q.pop() == 1 && q.pop() == 2 && "pop() should wait for and return items in push order"); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));  // consumer is now waiting on an empty queue
   q.push(1);
   q.push(2);
   consumer.join();
 }
 ```
+
+**If stuck** (smallest nudge first)
+- What should `pop()` do when the deque is empty, and what tells it an item has arrived?
+- A mutex guards the deque; a condition variable lets `pop` sleep until `push` signals.
+- Lock in `pop`, `wait` with "not empty" as the predicate, take the front; `push` notifies after unlocking.
+
+**Watch for**
+- `wait()` with no predicate or loop: a spurious wake-up pops from an empty deque.
+- Sleeping or spinning instead of a condition variable.
+- Checking `empty()` and popping under two separate lock acquisitions.
+
+**Other solutions that are fine**
+- `while (q_.empty()) cv.wait(lk);`: the predicate overload written out; same behaviour.
+- Notifying while still holding the lock: correct, slightly slower.
+
+**Ask**
+- *Why does `wait()` take a predicate?* Spurious wake-ups, another consumer taking the item first, and a notify sent before this thread started waiting. The predicate is re-checked under the lock.
+- *Why does `wait()` need the lock?* It releases the mutex and sleeps atomically, so a push can't slip in between the check and the sleep and lose its notify.
 
 ---
 
@@ -64,11 +84,27 @@ Test to add:
   std::atomic<int> pushed{0};
   std::thread p([&] { for (int i = 0; i < 5; ++i) { q.push(i); ++pushed; } });
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
-  assert(pushed == 2);                               // producer blocked: full at capacity 2
-  for (int i = 0; i < 5; ++i) assert(q.pop() == i);  // FIFO
+  assert(pushed == 2 && "push() should block once the queue holds 2 items");
+  for (int i = 0; i < 5; ++i) assert(q.pop() == i && "pop() should return items in FIFO order");
   p.join();
 }
 ```
+
+**If stuck** (smallest nudge first)
+- What is a producer on a full queue waiting for, and who knows when it changes?
+- Producers wait for "not full", consumers for "not empty": two different conditions.
+- Add a second condition variable; `push` waits for `size() < cap`, `pop` notifies it after removing.
+
+**Watch for**
+- One condition variable with `notify_one`: it can wake a thread of the wrong kind while the right one keeps waiting.
+
+**Other solutions that are fine**
+- One condition variable with `notify_all`: correct, but wakes producers and consumers that can't proceed.
+- A fixed-size ring buffer instead of a deque: no allocation per item.
+
+**Ask**
+- *Why two condition variables?* Producers wait for "not full", consumers for "not empty". With one, `notify_one` can wake the wrong kind of thread.
+- *Alternatives to blocking a full producer?* `try_push` that drops and counts, drop the oldest, or push back to the source. Depends on whether losing data is acceptable.
 
 ### Step 3: `close()`
 
@@ -88,27 +124,65 @@ Tests to add:
   for (int c = 0; c < 3; ++c)
     cons.emplace_back([&] { while (auto v = q.pop()) { sum += *v; ++count; } });
   for (int p = 0; p < 4; ++p)
-    prod.emplace_back([&] { for (int i = 1; i <= 1000; ++i) assert(q.push(i)); });
+    prod.emplace_back([&] { for (int i = 1; i <= 1000; ++i) assert(q.push(i) && "push() should succeed while the queue is open"); });
   for (auto& t : prod) t.join();
   q.close();
   for (auto& t : cons) t.join();
-  assert(count == 4000 && sum == 4L * 500500);
-  assert(!q.push(1));  // closed
+  assert(count == 4000 && sum == 4L * 500500 && "pop() should deliver every pushed item exactly once");
+  assert(!q.push(1) && "push() should fail after close()");
 }
 {  // close() wakes a producer blocked on full and a consumer blocked on empty
   Queue full(1);
-  assert(full.push(1));
-  std::thread blocked([&] { assert(!full.push(2)); });
+  assert(full.push(1) && "push() should succeed on an open queue with room");
+  std::thread blocked([&] { assert(!full.push(2) && "close() should wake a producer blocked on a full queue"); });
   Queue empty(1);
-  std::thread waiting([&] { assert(!empty.pop()); });
+  std::thread waiting([&] { assert(!empty.pop() && "close() should wake a consumer blocked on an empty queue"); });
   std::this_thread::sleep_for(std::chrono::milliseconds(30));
   full.close();
   empty.close();
   blocked.join();
   waiting.join();
-  assert(full.pop() == 1 && !full.pop());  // item queued before close is still delivered
+  assert(full.pop() == 1 && !full.pop() && "pop() should deliver items queued before close(), then nullopt");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- A thread is asleep inside `wait()`: what has to change, and who has to be told, for it to wake and return?
+- A closed flag that both wait predicates also check, and a `close()` that wakes every waiter.
+- Set `closed_` under the mutex, `notify_all` both condition variables; `pop` returns `nullopt` only when closed *and* empty.
+
+**Watch for**
+- `notify_one` in `close()`: all but one waiter sleep forever and `join()` hangs.
+- Setting `closed_` outside the mutex (even as an atomic): a waiter can check the predicate, miss the notify, then sleep forever.
+- `close()` silently dropping queued items.
+
+**Other solutions that are fine**
+- `pop` throws a `QueueClosed` exception: can't be ignored, but heavy-handed for normal shutdown.
+- A "poison pill" item pushed once per consumer: no interface change, but needs a special value and the consumer count.
+- `close()` discards queued items: faster shutdown, but loses data; fine only if stated.
+
+**Ask**
+- *What does `pop()` return on a closed queue that still has items?* The items, until empty, then "closed".
+- *Who calls `close()`?* The owner, after joining all producers.
+
+### Extra: `pop` with a timeout; many consumers
+
+**If stuck** (smallest nudge first)
+- When `pop` gives up after a timeout, how does the caller tell "nothing arrived" from "closed"?
+- `wait_for` takes a duration and the same predicate, and returns whether the predicate became true.
+- `pop_for(timeout, bool* closed)`: `wait_for` with the step 3 predicate, and report closed separately.
+
+**Watch for**
+- Returning `nullopt` for both timeout and closed with no way to tell them apart.
+
+**Other solutions that are fine** (many consumers fighting over one lock)
+- Pop many per lock (swap the whole deque out): far fewer lock acquisitions.
+- One queue per consumer, producers spreading work: consumers stop sharing a lock.
+- Lock-free queue: manageable for one producer and one consumer; many of each is much harder, use a proven library.
+
+**Ask**
+- *16 consumers are slow because they fight over one lock. What would you do?* Pop many per lock, one queue per consumer, or lock-free.
+- *Where do acquire and release go in a single-producer/single-consumer ring buffer?* Producer writes the item then stores tail with `release`; consumer loads tail with `acquire`; head and tail on separate cache lines.
 
 ---
 
@@ -116,33 +190,7 @@ Tests to add:
 
 [`solution.cpp`](solution.cpp): one class per step (`QueueA`, `QueueB`, `BoundedQueue`) plus the extra, all tested in its `main()`.
 
-- **Step 1:** mutex + one condition variable; `wait(lk, [&]{ return !q_.empty(); })`. Notify after unlocking.
-- **Step 2:** a second condition variable, `not_full_`. `pop` notifies `not_full_`, `push` notifies `not_empty_`.
-- **Step 3:** a `closed_` flag set **under the mutex**; both predicates also check `closed_`; `close()` calls `notify_all` on both. `pop` returns `nullopt` only when closed *and* empty.
-- **Extra:** `pop_for(timeout, bool* closed)` using `wait_for`, telling timeout apart from closed.
-
-Other designs that are fine: `while (q_.empty()) cv.wait(lk);` instead of the predicate; one condition variable with `notify_all` (correct, more wake-ups); a ring buffer instead of a deque; for step 3, throwing on closed or a per-consumer "poison pill" (each has a cost worth naming).
-
----
-
-## 4. What you may run into
-
-**Common mistakes**
-- `wait()` with no predicate or loop: a spurious wake-up pops from an empty deque.
-- Sleeping or spinning instead of a condition variable.
-- Checking `empty()` and popping under two separate lock acquisitions.
-- `notify_one` in `close()`: all but one waiter sleep forever and `join()` hangs.
-- Setting `closed_` outside the mutex (even as an atomic): a waiter can check the predicate, miss the notify, then sleep forever.
-- `close()` silently dropping queued items.
-
-**Questions and answers**
-- *Why does `wait()` take a predicate?* Spurious wake-ups, another consumer taking the item first, and a notify sent before this thread started waiting. The predicate is re-checked under the lock.
-- *Why does `wait()` need the lock?* It releases the mutex and sleeps atomically, so a push can't slip in between the check and the sleep and lose its notify.
-- *Why two condition variables?* Producers wait for "not full", consumers for "not empty". With one, `notify_one` can wake the wrong kind of thread.
-- *Alternatives to blocking a full producer?* `try_push` that drops and counts, drop the oldest, or push back to the source. Depends on whether losing data is acceptable.
-- *What does `pop()` return on a closed queue that still has items?* The items, until empty, then "closed".
-- *Who calls `close()`?* The owner, after joining all producers.
-
-**Extras, if there's time**
-- `pop_for` with a timeout (in the solution).
-- "16 consumers fight over one lock": pop many per lock (swap the whole deque out), one queue per consumer, or lock-free. For a single-producer/single-consumer ring buffer: producer writes the item then stores tail with `release`; consumer loads tail with `acquire`; head and tail on separate cache lines.
+- **Step 1:** mutex + one condition variable; `wait` with a "not empty" predicate.
+- **Step 2:** a second condition variable, `not_full_`; each side notifies the other.
+- **Step 3:** `closed_` set under the mutex, checked by both predicates, `notify_all` on both in `close()`.
+- **Extra:** `pop_for` using `wait_for`, telling timeout apart from closed.

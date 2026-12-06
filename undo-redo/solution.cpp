@@ -112,33 +112,33 @@ int main() {
     ed.insert(0, "hello");
     ed.insert(5, " world");
     ed.erase(0, 1);
-    assert(ed.text() == "ello world");
-    assert(ed.undo() && ed.text() == "hello world");
-    assert(ed.undo() && ed.text() == "hello");
-    assert(ed.redo() && ed.text() == "hello world");
+    assert(ed.text() == "ello world" && "insert() and erase() should apply edits to the text");
+    assert(ed.undo() && ed.text() == "hello world" && "undo() should revert the most recent edit");
+    assert(ed.undo() && ed.text() == "hello" && "undo() should revert the most recent edit");
+    assert(ed.redo() && ed.text() == "hello world" && "redo() should reapply the last undone edit");
     ed.insert(0, ">");                      // a new edit clears redo
-    assert(!ed.redo() && ed.text() == ">hello world");
+    assert(!ed.redo() && ed.text() == ">hello world" && "insert() should clear the redo history");
     while (ed.undo()) {}
-    assert(ed.text().empty() && !ed.undo());
+    assert(ed.text().empty() && !ed.undo() && "undo() should return false once all edits are undone");
   }
   {
     Editor ed;
     for (char c : std::string("hello")) ed.insert(ed.text().size(), std::string(1, c));  // typing
     ed.insert(ed.text().size(), " ");
     for (char c : std::string("you")) ed.insert(ed.text().size(), std::string(1, c));
-    assert(ed.text() == "hello you" && ed.history() == 3);  // "hello", " ", "you"
-    assert(ed.undo() && ed.text() == "hello ");
-    assert(ed.undo() && ed.undo() && ed.text().empty());
-    assert(ed.redo() && ed.text() == "hello");
+    assert(ed.text() == "hello you" && ed.history() == 3 && "insert() should merge consecutive typing into one history step");  // "hello", " ", "you"
+    assert(ed.undo() && ed.text() == "hello " && "undo() should revert a merged run of typing as one step");
+    assert(ed.undo() && ed.undo() && ed.text().empty() && "undo() should revert each merged step back to empty text");
+    assert(ed.redo() && ed.text() == "hello" && "redo() should reapply a merged run of typing as one step");
     ed.erase(0, 1);
-    assert(ed.text() == "ello" && !ed.redo());
-    assert(ed.undo() && ed.text() == "hello");
+    assert(ed.text() == "ello" && !ed.redo() && "erase() should apply and clear the redo history");
+    assert(ed.undo() && ed.text() == "hello" && "undo() should revert the most recent edit");
   }
   {
     Editor ed(2);  // history capped at 2 steps
     ed.insert(0, "a"); ed.insert(0, "b"); ed.insert(0, "c");  // each at the front: no merging
-    assert(ed.text() == "cba" && ed.history() == 2);
-    assert(ed.undo() && ed.undo() && !ed.undo() && ed.text() == "a");  // the oldest step was dropped
+    assert(ed.text() == "cba" && ed.history() == 2 && "history() should be capped at the configured limit");
+    assert(ed.undo() && ed.undo() && !ed.undo() && ed.text() == "a" && "undo() should stop once the oldest step was dropped by the cap");
   }
   return 0;
 }

@@ -18,8 +18,8 @@ int main() {
   ed.insert(0, "hello");
   ed.insert(5, " world");
   ed.erase(0, 1);
-  assert(ed.text() == "ello world");
-  assert(ed.undo() && ed.text() == "hello world");
-  assert(ed.undo() && ed.text() == "hello");
-  assert(ed.redo() && ed.text() == "hello world");
+  assert(ed.text() == "ello world" && "insert() and erase() should apply edits to the text");
+  assert(ed.undo() && ed.text() == "hello world" && "undo() should revert the most recent edit");
+  assert(ed.undo() && ed.text() == "hello" && "undo() should revert the most recent edit");
+  assert(ed.redo() && ed.text() == "hello world" && "redo() should reapply the last undone edit");
 }

@@ -128,9 +128,9 @@ void BasicTest() {
   I in;
   Id a = in.intern("apple"), b = in.intern("banana");
   std::string s = "apple";
-  assert(in.intern(s) == a && a != b);
+  assert(in.intern(s) == a && a != b && "intern() should give distinct ids and the same id for a repeat");
   for (int i = 0; i < 5000; ++i) in.intern("k" + std::to_string(i));  // force growth
-  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42"));
+  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42") && "name() and intern() should stay stable after growth");
 }
 
 int main(int argc, char**) {
@@ -148,7 +148,7 @@ int main(int argc, char**) {
     std::string big(40000, 'x');
     Id id = c.intern(big);
     for (int i = 0; i < 20000; ++i) c.intern("w" + std::to_string(i));
-    assert(c.name(id) == big && c.intern(big) == id);
+    assert(c.name(id) == big && c.intern(big) == id && "name() should still return a large string after many interns");
   }
   {
     InternerConcurrent in;
@@ -159,8 +159,8 @@ int main(int argc, char**) {
         for (int i = 0; i < 2000; ++i) got[t].push_back(in.intern("s" + std::to_string(i % 500)));
       });
     for (auto& th : ts) th.join();
-    for (int t = 1; t < 4; ++t) assert(got[t] == got[0]);  // every thread saw the same ids
-    assert(in.name(got[0][7]) == "s7");
+    for (int t = 1; t < 4; ++t) assert(got[t] == got[0] && "intern() should give every thread the same ids");
+    assert(in.name(got[0][7]) == "s7" && "name() should return the string interned under concurrency");
   }
   return 0;
 }

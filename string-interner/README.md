@@ -39,11 +39,23 @@ class Interner {
 int main() {
   Interner in;
   Id a = in.intern("AAPL"), m = in.intern("MSFT");
-  assert(a != m && in.intern("AAPL") == a);
+  assert(a != m && in.intern("AAPL") == a && "intern() should give distinct ids and the same id for a repeat");
   for (int i = 0; i < 1000; ++i) in.intern("S" + std::to_string(i));
-  assert(in.name(a) == "AAPL" && in.name(m) == "MSFT");
+  assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" && "name() should still return the original strings after growth");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- *Given an id, where would you find its string again?*
+- One map from string to id, and a vector indexed by id for the way back.
+- `try_emplace` the string into an `unordered_map<std::string, Id>` with the vector's size as the id; on insert, push it onto the vector.
+
+**Watch for**
+- `name()` returning a `string_view` into a temporary.
+- Narrowing `size()` to `Id` without an explicit cast.
+
+**Ask**
+- *Why `uint32_t` and not `size_t` for the id?* Either is fine; what matters is the reason. `size_t` matches what containers return, so no cast. `uint32_t` allows about 4 billion symbols and halves the id's size, which matters wherever ids are stored in bulk: `{int64 ts; double price; id; uint32 qty}` is 24 bytes with a `uint32_t` id and 32 with a `size_t` one. With `uint32_t`, cast from `size()` explicitly, ideally with a check that the count stays below the limit.
 
 ---
 
@@ -62,11 +74,30 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
   Interner in;
   Id a = in.intern("apple"), b = in.intern("banana");
   std::string s = "apple";
-  assert(in.intern(s) == a && a != b);
+  assert(in.intern(s) == a && a != b && "intern() should give distinct ids and the same id for a repeat");
   for (int i = 0; i < 5000; ++i) in.intern("k" + std::to_string(i));  // force growth
-  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42"));
+  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k42") == in.intern("k42") && "name() and intern() should stay stable after growth");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- *When a `std::vector<std::string>` grows, where do a short string's characters go?*
+- Keep each string in storage whose elements never move, and key the map by views into it.
+- A `std::deque<std::string>`: `find` with the `string_view` first; only on a miss `emplace_back` and insert a view of the stored copy.
+
+**Watch for**
+- Views into a `std::vector<std::string>`: growth moves short strings' characters (up to 15 in libstdc++), so the views dangle; ASan reports heap-use-after-free.
+- Building a `std::string` before the lookup, so every hit still allocates.
+
+**Other solutions that are fine**
+- `std::vector<std::unique_ptr<std::string>>`: the strings themselves never move.
+- `reserve()` up front: works only when the number of symbols is known in advance.
+- `unordered_map<std::string, Id>` with a transparent hash: C++20 heterogeneous lookup by `string_view`, no allocation on a hit.
+
+**Ask**
+- *This passes a test with long names. Is it correct?* No: vector growth moves the strings, and short strings carry their characters with them, so the views dangle.
+- *Why do long names survive the vector growing?* Moving a long string moves only its heap pointer, so the characters stay put. That difference is why the bug hides in tests.
+- *How long is the `string_view` from `name()` valid?* As long as the interner lives, because the deque (or the arena) never moves or frees its strings. That promise belongs in the comment above `name()`.
 
 ### Step 3: one arena of characters
 
@@ -80,9 +111,86 @@ Test to add (a string bigger than a block, then enough small ones to fill severa
   std::string big(40000, 'x');
   Id id = c.intern(big);
   for (int i = 0; i < 20000; ++i) c.intern("w" + std::to_string(i));
-  assert(c.name(id) == big && c.intern(big) == id);
+  assert(c.name(id) == big && c.intern(big) == id && "name() should still return a large string after many interns");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- *Once a view points into a block, what must never happen to that block?*
+- Copy each new string into the current block; when it's full start another, and never free or move the old ones.
+- 64 KB blocks; strings bigger than a quarter of a block get their own allocation; the map and `names_` hold `string_view`s into the blocks.
+
+**Watch for**
+- Growing a block by reallocating it, which moves every character the views point at.
+- A string bigger than a block (the test uses 40,000 characters) with nowhere to go.
+
+**Ask**
+- *A million symbols: what does each cost in memory?* A string object (32 bytes), heap storage if longer than 15 characters, a hash node and a deque slot. Packing the characters into big blocks cuts that, but only matters at that scale.
+
+### Extra: many threads, mostly lookups
+
+Many threads, mostly hits (in the solution, tested with 4 threads that must all see the same ids).
+
+Test to add:
+
+```cpp
+#include <thread>
+#include <vector>
+
+{
+  Interner in;
+  std::vector<std::thread> ts;
+  std::vector<std::vector<Id>> got(4);
+  for (int t = 0; t < 4; ++t)
+    ts.emplace_back([&, t] {
+      for (int i = 0; i < 2000; ++i) got[t].push_back(in.intern("s" + std::to_string(i % 500)));
+    });
+  for (auto& th : ts) th.join();
+  for (int t = 1; t < 4; ++t) assert(got[t] == got[0] && "intern() should give every thread the same ids");
+  assert(in.name(got[0][7]) == "s7" && "name() should return the string interned under concurrency");
+}
+```
+
+**If stuck** (smallest nudge first)
+- *Almost every call is a hit: do two lookups need to wait for each other?*
+- A `std::shared_mutex`: shared mode for lookups, exclusive mode for inserts.
+- Look up under a `shared_lock`; on a miss release it, take a `unique_lock`, and look up again before inserting.
+
+**Watch for**
+- Inserting after the shared lock is released without checking again.
+
+**Other solutions that are fine**
+- A plain `std::mutex`: simpler and correct, but every lookup takes turns.
+- A sharded set of plain mutexes: can beat a `shared_mutex` under heavy contention, whose counter is one cache line every reader writes; measure first.
+- A read-mostly copy-on-write snapshot: can be faster for very short critical sections under heavy contention.
+
+**Ask**
+- *Why check twice?* Between releasing the shared lock and taking the exclusive one, another thread may have interned the same string. Without the second check one string gets two ids.
+- *Why not upgrade the shared lock in place?* Two readers trying to upgrade would wait for each other forever, so release and re-take, and that gap is why the second check exists.
+- *Is the `string_view` from `name()` still safe after unlocking?* Yes: deque elements never move.
+
+### Extra: a `Symbol` type
+
+> Callers keep mixing up symbol ids with ordinary integers. Make that impossible.
+
+Not in the solution file.
+
+**If stuck** (smallest nudge first)
+- *What would stop someone writing `Symbol x = 3;`?*
+- A class wrapping the id, with no conversion to or from `int`, that only the table can create.
+- A private constructor with the table as `friend`, a defaulted `<=>`, a `std::hash` specialisation and `name()`.
+
+**Watch for**
+- A `Symbol` that outlives its table dangles.
+- Leaving the table pointer out of the comparison, so symbols from two tables can compare equal.
+
+**Other solutions that are fine**
+- `enum class Symbol : uint32_t {}`: the simplest strong type, 4 bytes, but no `name()` of its own.
+- A struct holding just the id, with explicit construction: no conversions, no table pointer.
+
+**Ask**
+- *Why make the constructor private?* So the only way to get a `Symbol` is from a table, which guarantees every `Symbol` refers to a real string.
+- *How big is your `Symbol`?* 16 bytes: the table pointer plus the id, padded. Without the pointer it's 4.
 
 ---
 
@@ -90,52 +198,7 @@ Test to add (a string bigger than a block, then enough small ones to fill severa
 
 [`solution.cpp`](solution.cpp): one class per step (`InternerA`, `InternerB`, `InternerC`) plus the extra (`InternerConcurrent`) and the broken version (`InternerBroken`), all tested in its `main()`. In your file they're all `Interner`. Run the broken one under AddressSanitizer with `clang++ -std=c++20 -fsanitize=address solution.cpp && ./a.out trap`.
 
-- **Step 1:** `unordered_map<std::string, Id>` plus `vector<std::string>` for the reverse lookup. Works, but `std::string(s)` allocates on every lookup (for anything past the small-string buffer) and every name is stored twice.
-- **Step 2:** store each string once in a `std::deque<std::string>` and key the map by `string_view`s into it. `deque::push_back` never moves existing elements, so the views stay valid. Look up first; only a miss allocates.
-- **Step 3:** copy characters into 64 KB blocks that are never freed or moved; strings bigger than a quarter of a block get their own allocation. The map and the `names_` vector hold `string_view`s into the blocks (the vector may move its views; the characters stay put).
-- **Extra:** a `std::shared_mutex`. Look up under a `shared_lock`; on a miss take a `unique_lock` and check again before inserting.
-
-Other designs that are fine: `std::vector<std::unique_ptr<std::string>>` (the strings themselves never move); `reserve()` when the number of symbols is known up front; keeping `unordered_map<std::string, Id>` and looking it up with a `string_view` through a transparent hash (C++20 heterogeneous lookup).
-
----
-
-## 4. What you may run into
-
-**Common mistakes**
-- Map keyed by `string_view`s into a `std::vector<std::string>`. When the vector grows it moves its strings. A long string keeps its characters on the heap, so the view survives; a short one (up to 15 characters in libstdc++) keeps them inside the string object, so every view dangles. Tickers are short. AddressSanitizer reports heap-use-after-free on the next lookup.
-- Returning a `string_view` into a temporary.
-- In the threaded version, inserting after the shared lock is released without checking again.
-
-**Questions and answers**
-- *Why do long names survive the vector growing?* Moving a long string moves only its heap pointer, so the characters stay put. That difference is why the bug hides in tests.
-- *How long is the `string_view` from `name()` valid?* As long as the interner lives, because the deque (or the arena) never moves or frees its strings. That promise belongs in the comment above `name()`.
-- *A million symbols: what does each cost in memory?* A string object (32 bytes), heap storage if longer than 15 characters, a hash node and a deque slot. Packing the characters into big blocks cuts that, but only matters at that scale.
-- *Why `uint32_t` and not `size_t` for the id?* Either is fine; what matters is the reason. `size_t` matches what containers return, so no cast. `uint32_t` allows about 4 billion symbols and halves the id's size, which matters wherever ids are stored in bulk: `{int64 ts; double price; id; uint32 qty}` is 24 bytes with a `uint32_t` id and 32 with a `size_t` one. With `uint32_t`, cast from `size()` explicitly, ideally with a check that the count stays below the limit.
-- *In the threaded version, why check twice?* Between releasing the shared lock and taking the exclusive one, another thread may have interned the same string. Without the second check one string gets two ids.
-- *Why not upgrade the shared lock in place?* Two readers trying to upgrade would wait for each other forever, so release and re-take, and that gap is why the second check exists.
-- *Is the `string_view` from `name()` still safe after unlocking?* Yes: deque elements never move.
-
-**Extras, if there's time**
-- Many threads, mostly hits (in the solution, tested with 4 threads that must all see the same ids). A plain `std::mutex` is simpler and correct but makes every lookup take turns. A `shared_mutex` costs more per lock and its internal counter is one cache line every reader writes to, so under heavy contention a sharded set of plain mutexes can be faster. Measure before choosing.
-
-  Test to add:
-
-  ```cpp
-  #include <thread>
-  #include <vector>
-
-  {
-    Interner in;
-    std::vector<std::thread> ts;
-    std::vector<std::vector<Id>> got(4);
-    for (int t = 0; t < 4; ++t)
-      ts.emplace_back([&, t] {
-        for (int i = 0; i < 2000; ++i) got[t].push_back(in.intern("s" + std::to_string(i % 500)));
-      });
-    for (auto& th : ts) th.join();
-    for (int t = 1; t < 4; ++t) assert(got[t] == got[0]);  // every thread saw the same ids
-    assert(in.name(got[0][7]) == "s7");
-  }
-  ```
-
-- "Callers keep mixing up symbol ids with ordinary integers. Make that impossible." A `Symbol` class with a private constructor (only the table creates one), a defaulted `<=>`, a `std::hash` specialisation and `name()`; no conversion to or from `int`. Symbols from different tables compare unequal if the comparison includes the table pointer, and a `Symbol` that outlives its table dangles. It's 16 bytes with the table pointer; `enum class Symbol : uint32_t {}` is the simplest strong type at 4 bytes, but has no `name()` of its own. Not in the solution file.
+- **Step 1:** `unordered_map<std::string, Id>` plus `vector<std::string>`; works, but allocates per lookup and stores every name twice.
+- **Step 2:** each string stored once in a `std::deque`, which never moves it; the map is keyed by `string_view`s into it.
+- **Step 3:** characters copied into 64 KB blocks that are never freed or moved.
+- **Extra:** a `std::shared_mutex`, with a second lookup under the exclusive lock.

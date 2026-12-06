@@ -66,6 +66,6 @@ int main() {
   s.schedule_with_time(1, [&](Time t) { when = t; });
 
   s.run_due(5);
-  assert(sum == 5 && seen == "hello" && got == 7 && o.expired == 42 && when == 5);
+  assert(sum == 5 && seen == "hello" && got == 7 && o.expired == 42 && when == 5 && "schedule() and schedule_with_time() should pass args to the callback");
   return 0;
 }

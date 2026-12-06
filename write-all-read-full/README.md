@@ -45,10 +45,23 @@ int main() {
     sink.append(static_cast<const char*>(p), k);
     return static_cast<ssize_t>(k);
   };
-  assert(!WriteAll(-1, "hello, durable world", slow));
-  assert(sink == "hello, durable world");
+  assert(!WriteAll(-1, "hello, durable world", slow) && "WriteAll() should succeed despite short writes");
+  assert(sink == "hello, durable world" && "WriteAll() should write every byte despite short writes");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- What should happen to the bytes `write()` didn't take?
+- Call it again, in a loop, until nothing is left.
+- After each call, drop the written bytes from the front of `data` with `remove_prefix(n)`.
+
+**Watch for**
+- A single `write()` call.
+- Treating a short write as an error.
+
+**Ask**
+- *When does `write()` write less than you asked?* Pipes and sockets whose buffer is nearly full, a disk that fills up mid-write, a signal arriving after some bytes were written, very large writes. On a regular local file it rarely happens, which is why the bug survives testing.
+- *What about a non-blocking socket?* `write` returns `EAGAIN` when it can't take more; wait for it to become writable (`poll` or `epoll`) instead of looping.
 
 ---
 
@@ -75,9 +88,9 @@ Tests to add:
     sink.append(static_cast<const char*>(p), k);
     return static_cast<ssize_t>(k);
   };
-  assert(!WriteAll(-1, "hello, durable world", flaky) && sink == "hello, durable world");
+  assert(!WriteAll(-1, "hello, durable world", flaky) && sink == "hello, durable world" && "WriteAll() should write every byte despite short writes and EINTR");
   WriteFn broken = [](int, const void*, size_t) -> ssize_t { errno = ENOSPC; return -1; };
-  assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device);
+  assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device && "WriteAll() should report a failed write's errno");
 }
 {
   std::string src = "0123456789";
@@ -89,10 +102,20 @@ Tests to add:
     return static_cast<ssize_t>(k);
   };
   std::string got;
-  assert(!ReadFull(-1, got, 8, trickle) && got == "01234567");
-  assert(!ReadFull(-1, got, 8, trickle) && got == "89");  // end of file: short, not an error
+  assert(!ReadFull(-1, got, 8, trickle) && got == "01234567" && "ReadFull() should keep reading until n bytes arrive");
+  assert(!ReadFull(-1, got, 8, trickle) && got == "89" && "ReadFull() should return a short read at end of file, not an error");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- Which errors mean "try again" and which mean "give up"?
+- Only `EINTR` is retried; anything else returns `errno` straight away.
+- `ReadFull` is the same loop plus one case: `read()` returning `0` is end of file, so stop and return what you have.
+
+**Watch for**
+- Retrying every error forever: `EINTR` is the only one to retry here.
+- A read loop that spins on `0` at end of file.
+- Losing `errno` by calling something else before reading it.
 
 ### Step 3: an RAII file, and replacing a file durably
 
@@ -122,19 +145,35 @@ Test to add:
 {  // real files
   char dir_template[] = "/tmp/writeall_test_XXXXXX";
   std::string dir = ::mkdtemp(dir_template);
-  assert(!WriteFileAtomically(dir, "config", "v1"));
-  assert(!WriteFileAtomically(dir, "config", "version two"));
+  assert(!WriteFileAtomically(dir, "config", "v1") && "WriteFileAtomically() should create a new file");
+  assert(!WriteFileAtomically(dir, "config", "version two") && "WriteFileAtomically() should replace an existing file");
   std::error_code ec;
   File f = File::Open(dir + "/config", O_RDONLY, ec);
-  assert(!ec && f);
+  assert(!ec && f && "File::Open() should open the written file");
   std::string got;
-  assert(!ReadFull(f.fd(), got, 100) && got == "version two");
+  assert(!ReadFull(f.fd(), got, 100) && got == "version two" && "ReadFull() should read back the replaced contents");
   File moved = std::move(f);
-  assert(!f && moved && !moved.Close() && !moved);
+  assert(!f && moved && !moved.Close() && !moved && "moving a File should transfer the fd, and Close() should release it");
   ::unlink((dir + "/config").c_str());
   ::rmdir(dir.c_str());
 }
 ```
+
+**If stuck** (smallest nudge first)
+- Who closes the descriptor on every early return? And what does a crash halfway through overwriting a file leave?
+- Own the fd in a move-only class; write the new contents beside the target, then swap the name over.
+- Temporary file, `fsync`, close, `rename` over the target, then `fsync` the directory.
+
+**Watch for**
+- Believing `write()` returning means the data is on disk.
+- A copyable `File`: two objects end up closing the same fd.
+- Skipping the directory `fsync`, so the rename itself may not survive a crash.
+
+**Ask**
+- *What does it mean that `write()` returned success?* The data reached the kernel's page cache, not the disk. Durability needs `fsync`.
+- *Why write to a temporary file and rename, instead of overwriting?* A crash halfway through an overwrite leaves a mix of old and new bytes. `rename()` replaces the name atomically, so readers see one version or the other. `fsync` the file before the rename so the new contents are on disk, and `fsync` the directory after so the rename is.
+- *`close()` returned `EINTR`. Retry it?* Not on Linux: the descriptor is already freed, and a retry could close another thread's newly opened file.
+- *Why can't the destructor report a `close()` error?* Destructors can't usefully return or throw errors, so `Close()` exists for callers who need to check. The error from `close()` can mean an earlier write failed (e.g. on NFS).
 
 ---
 
@@ -142,25 +181,12 @@ Test to add:
 
 [`solution.cpp`](solution.cpp): `WriteAll`, `ReadFull`, the `File` class and `WriteFileAtomically`, all tested in its `main()`.
 
-- **Step 1:** loop until `data` is empty; after each call, `data.remove_prefix(n)`. A short write isn't an error: write the rest.
-- **Step 2:** on `n < 0`, retry only if `errno == EINTR`; any other error is returned. `ReadFull` loops the same way and stops on `0` (end of file), returning what it has.
-- **Step 3:** `File` is move-only (moves swap out `fd_` with `std::exchange`, copies deleted), closes quietly in its destructor, and has a `Close()` that reports errors. `WriteFileAtomically`: write a temporary file, `fsync` it, close it, `rename` over the target, then `fsync` the directory so the rename itself is durable.
+- **Step 1:** loop until `data` is empty, removing what each call wrote.
+- **Step 2:** retry only `EINTR`, return other errors; `ReadFull` stops on `0` (end of file).
+- **Step 3:** move-only `File` closing in its destructor, `Close()` reporting errors; write temp, `fsync`, `rename`, `fsync` the directory.
+
 ---
 
 ## 4. What you may run into
 
-**Common mistakes**
-- A single `write()` call.
-- Treating a short write as an error.
-- Retrying every error forever. `EINTR` is the only one to retry here.
-- A read loop that spins on `0` at end of file.
-- Losing `errno` by calling something else before reading it.
-- Ignoring return values, or believing `write()` returning means the data is on disk.
-
-**Questions and answers**
-- *When does `write()` write less than you asked?* Pipes and sockets whose buffer is nearly full, a disk that fills up mid-write, a signal arriving after some bytes were written, very large writes. On a regular local file it rarely happens, which is why the bug survives testing.
-- *What about a non-blocking socket?* `write` returns `EAGAIN` when it can't take more; wait for it to become writable (`poll` or `epoll`) instead of looping.
-- *What does it mean that `write()` returned success?* The data reached the kernel's page cache, not the disk. Durability needs `fsync`.
-- *Why write to a temporary file and rename, instead of overwriting?* A crash halfway through an overwrite leaves a mix of old and new bytes. `rename()` replaces the name atomically, so readers see one version or the other. `fsync` the file before the rename so the new contents are on disk, and `fsync` the directory after so the rename is.
-- *`close()` returned `EINTR`. Retry it?* Not on Linux: the descriptor is already freed, and a retry could close another thread's newly opened file.
-- *Why can't the destructor report a `close()` error?* Destructors can't usefully return or throw errors, so `Close()` exists for callers who need to check. The error from `close()` can mean an earlier write failed (e.g. on NFS).
+- Ignoring return values: every call here can fail or do less than asked.

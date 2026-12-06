@@ -13,8 +13,8 @@ class RateLimiter {
 
 int main() {
   RateLimiter r(10, 3);  // 10 per second, bursts of 3
-  assert(r.allow(0) && r.allow(0) && r.allow(0));
-  assert(!r.allow(0));    // burst used up
-  assert(!r.allow(50));   // only half a request has refilled
-  assert(r.allow(100));   // one request refilled after 100 ms
+  assert(r.allow(0) && r.allow(0) && r.allow(0) && "allow() should permit a burst of 3 requests at once");
+  assert(!r.allow(0) && "allow() should refuse once the burst is used up");
+  assert(!r.allow(50) && "allow() should refuse while only half a request has refilled");
+  assert(r.allow(100) && "allow() should permit again once a request refills after 100 ms");
 }

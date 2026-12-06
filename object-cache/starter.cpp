@@ -21,5 +21,5 @@ int main() {
   Cache c;
   auto a = c.get("x", load);
   auto b = c.get("x", load);
-  assert(*a == "data:x" && a == b && loads == 1);  // same object, loaded once
+  assert(*a == "data:x" && a == b && loads == 1 && "get() should return the same object for a key and load it once");
 }

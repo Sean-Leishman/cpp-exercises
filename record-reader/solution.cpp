@@ -127,31 +127,31 @@ int main() {
 
   // Stage A
   auto a = ParseA(log);
-  assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty());
-  assert(!ParseA(std::string_view(log).substr(0, log.size() - 3)));  // truncated
+  assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty() && "Parse() should return all 4 records, including the empty one");
+  assert(!ParseA(std::string_view(log).substr(0, log.size() - 3)) && "Parse() should reject a truncated log");
   std::string garbage = log;
   garbage[0] = garbage[1] = garbage[2] = garbage[3] = '\xff';           // length = 4 GB
-  assert(!ParseA(garbage));                                           // no 4 GB allocation
+  assert(!ParseA(garbage) && "Parse() should reject a huge length without allocating it");
 
   // Stage B/C: clean
   auto r = Replay(log);
-  assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size());
+  assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size() && "Replay() should read a clean log fully and report Clean");
 
   // Torn tail: every possible crash point inside the last record
   size_t last_start = log.size() - (kHeader + 8);
   for (size_t cut = last_start + 1; cut < log.size(); ++cut) {
     auto t = Replay(std::string_view(log).substr(0, cut));
-    assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start);
+    assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start && "Replay() should treat a cut inside the last record as a torn tail");
   }
 
   // Bad checksum on the last record = torn; in the middle = corrupt
   std::string bad_last = log;
   bad_last.back() ^= 1;
-  assert(Replay(bad_last).status == Status::TornTail);
+  assert(Replay(bad_last).status == Status::TornTail && "Replay() should treat a bad checksum on the last record as torn");
   std::string bad_mid = log;
   bad_mid[kHeader + 2] ^= 1;  // inside the first payload
   auto m = Replay(bad_mid);
-  assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0);
+  assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 && "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
 
   // Extension: file read in small chunks, records spanning chunk boundaries, torn tail
   const char* path = "wal_test.log";
@@ -160,8 +160,8 @@ int main() {
   std::fwrite(torn.data(), 1, torn.size(), f);
   std::fclose(f);
   auto fr = ReplayFile(path, 7);
-  assert(fr.status == Status::TornTail && fr.records.size() == 3 && fr.valid_bytes == last_start);
-  assert(fr.records[2].size() == 5000);
+  assert(fr.status == Status::TornTail && fr.records.size() == 3 && fr.valid_bytes == last_start && "ReplayFile() should stop at the torn tail across chunk boundaries");
+  assert(fr.records[2].size() == 5000 && "ReplayFile() should reassemble a record spanning many chunks");
   std::remove(path);
   return 0;
 }

@@ -47,5 +47,5 @@ int main() {
   AppendRecord(log, "put AAPL 189.5");
   AppendRecord(log, "del MSFT");
   auto recs = Parse(log);
-  assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT");
+  assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT" && "Parse() should return both records in order");
 }

@@ -94,23 +94,23 @@ class ShardedLimiter {
 int main() {
   {
     TokenBucket b(10, 3);  // 10 per second, bursts of 3
-    assert(b.allow(0) && b.allow(0) && b.allow(0) && !b.allow(0));  // burst used up
-    assert(!b.allow(50));   // 0.5 tokens back
-    assert(b.allow(100));   // 1 token back after 100 ms
-    assert(b.allow(1000) && b.allow(1000) && b.allow(1000) && !b.allow(1000));  // capped at 3
+    assert(b.allow(0) && b.allow(0) && b.allow(0) && !b.allow(0) && "allow() should permit a burst of 3, then refuse");
+    assert(!b.allow(50) && "allow() should refuse while only half a token has refilled");
+    assert(b.allow(100) && "allow() should permit again once a token refills after 100 ms");
+    assert(b.allow(1000) && b.allow(1000) && b.allow(1000) && !b.allow(1000) && "allow() should cap refilled tokens at the burst size of 3");
   }
   {
     PerClientLimiter l(1, 1);
-    assert(l.allow("a", 0) && !l.allow("a", 0) && l.allow("b", 0));  // clients are separate
-    assert(l.clients() == 2);
-    assert(l.evict_idle(500) == 0);   // not refilled yet
-    assert(l.evict_idle(1000) == 2);  // both full again: safe to forget
-    assert(l.allow("a", 1000));
+    assert(l.allow("a", 0) && !l.allow("a", 0) && l.allow("b", 0) && "allow() should keep each client's budget separate");
+    assert(l.clients() == 2 && "clients() should count both clients seen so far");
+    assert(l.evict_idle(500) == 0 && "evict_idle() should keep clients whose buckets have not refilled");
+    assert(l.evict_idle(1000) == 2 && "evict_idle() should forget clients whose buckets are full again");
+    assert(l.allow("a", 1000) && "allow() should treat an evicted client as new with a full bucket");
   }
   {
     SlidingWindow w(2, 1000);
-    assert(w.allow(0) && w.allow(10) && !w.allow(999));
-    assert(w.allow(1000));  // the request at 0 has left the window
+    assert(w.allow(0) && w.allow(10) && !w.allow(999) && "allow() should refuse a third request inside the 1000 ms window");
+    assert(w.allow(1000) && "allow() should permit once the oldest request leaves the window");
   }
   {
     ShardedLimiter l(1000, 100);
@@ -124,7 +124,7 @@ int main() {
     for (auto& th : ts) th.join();
     int total = 0;
     for (int a : allowed) total += a;
-    assert(total == 100 + 4 * 100);  // "shared" gave 100 in total; each own client gave 100
+    assert(total == 100 + 4 * 100 && "allow() should grant each key exactly its limit across threads");  // "shared" gave 100 in total; each own client gave 100
   }
   return 0;
 }

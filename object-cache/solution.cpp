@@ -93,7 +93,7 @@ int main() {
   {
     CacheA<std::string, std::string> c;
     auto a = c.get("x", load), b = c.get("x", load);
-    assert(a == b && loads == 1);
+    assert(a == b && loads == 1 && "get() should return the same object for a key and load it once");
   }
   loads = 0;
   {
@@ -101,10 +101,10 @@ int main() {
     {
       auto a = c.get("x", load);
       auto b = c.get("x", load);
-      assert(a.get() == b.get() && loads == 1);  // shared while in use
+      assert(a.get() == b.get() && loads == 1 && "get() should share one object while a caller still holds it");
     }
     auto again = c.get("x", load);               // everyone let go: loaded again
-    assert(loads == 2 && *again == "data:x" && c.entries() == 1);
+    assert(loads == 2 && *again == "data:x" && c.entries() == 1 && "get() should reload once every holder has released the object");
   }
   {
     ConcurrentCache<std::string, std::string> c;
@@ -118,8 +118,8 @@ int main() {
     std::vector<std::thread> ts;
     for (int i = 0; i < 8; ++i) ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
     for (auto& t : ts) t.join();
-    assert(n == 1);                                     // eight threads, one load
-    for (auto& g : got) assert(g.get() == got[0].get());
+    assert(n == 1 && "get() should run the loader once for concurrent callers of a key");
+    for (auto& g : got) assert(g.get() == got[0].get() && "get() should hand every concurrent caller the same object");
 
     std::atomic<int> attempts{0};
     auto failing = [&](const std::string&) -> std::string {
@@ -132,8 +132,8 @@ int main() {
     for (int i = 0; i < 4; ++i)
       ts.emplace_back([&] { try { c.get("bad", failing); } catch (const std::runtime_error&) { ++errors; } });
     for (auto& t : ts) t.join();
-    assert(errors == 4);                                // every caller sees the error
-    assert(*c.get("bad", load) == "data:bad");          // and a later call retries
+    assert(errors == 4 && "get() should rethrow the loader's error to every waiting caller");
+    assert(*c.get("bad", load) == "data:bad" && "get() should retry the load after a failed attempt");
   }
   return 0;
 }

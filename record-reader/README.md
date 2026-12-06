@@ -67,9 +67,26 @@ int main() {
   AppendRecord(log, "put AAPL 189.5");
   AppendRecord(log, "del MSFT");
   auto recs = Parse(log);
-  assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT");
+  assert(recs.size() == 2 && recs[0] == "put AAPL 189.5" && recs[1] == "del MSFT" && "Parse() should return both records in order");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- Once you've read one record, where does the next one start?
+- Read the length at `pos`, take that many bytes after the 8-byte header, move on.
+- Loop: `len = ReadU32(log, pos)`, payload is `log.substr(pos + 8, len)`, then `pos += 8 + len`.
+
+**Watch for**
+- Reading the length with `*reinterpret_cast<const uint32_t*>`: unaligned access and a strict-aliasing violation, both undefined behaviour.
+- Ignoring byte order.
+
+**Other solutions that are fine**
+- `std::memcpy` into a `uint32_t` plus a byte swap on big-endian machines (`std::endian`, `std::byteswap` in C++23): defined, same single load.
+- Returning offsets or `string_view`s instead of copies: no copying of payloads.
+- An iterator or callback per record instead of a vector: no need to hold every record at once.
+
+**Ask**
+- *Why not just cast the bytes to a `uint32_t` pointer?* The address may not be 4-byte aligned, and reading a char buffer through a `uint32_t` pointer breaks strict aliasing: undefined behaviour, even if x86 usually tolerates it. `memcpy`, or shifts, is defined and compiles to the same load; the byte order must be explicit too.
 
 ---
 
@@ -92,19 +109,40 @@ Tests to add (an empty record, a 5000-byte one, a truncated log, a length of 4 G
   AppendRecord(log, "del MSFT");
 
   auto a = Parse(log);
-  assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty());
-  assert(!Parse(std::string_view(log).substr(0, log.size() - 3)));  // truncated
+  assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty() && "Parse() should return all 4 records, including the empty one");
+  assert(!Parse(std::string_view(log).substr(0, log.size() - 3)) && "Parse() should reject a truncated log");
   std::string garbage = log;
   garbage[0] = garbage[1] = garbage[2] = garbage[3] = '\xff';        // length = 4 GB
-  assert(!Parse(garbage));                                           // no 4 GB allocation
+  assert(!Parse(garbage) && "Parse() should reject a huge length without allocating it");
 }
 ```
+
+**If stuck** (smallest nudge first)
+- Before each read, how many bytes must be left in the buffer?
+- Check there's room for the header, then that the payload fits, and don't believe the length just because it's in the file.
+- Test `len > size - pos - 8` (a subtraction can't overflow) and reject any length over a sanity limit such as 16 MB.
+
+**Watch for**
+- Checking `pos + 8 + len <= size`, which can overflow.
+- Trusting a garbage length: allocating 4 GB, or reading past the buffer.
+
+**Ask**
+- *Why the 16 MB limit?* A corrupt length could be 4 billion. Never trust lengths read from disk or the network.
 
 ### Step 2: checksums
 
 > Disks and memory occasionally flip bits. Check every record's CRC-32.
 
 Read the stored CRC from bytes 4–7, compute `Crc32(payload)`, compare. The tests for a bad checksum come with step 3, because what to do about one depends on where it is.
+
+**If stuck** (smallest nudge first)
+- What has to be true of a payload before you accept its record?
+- The header already holds a CRC, and `Crc32` computes one.
+- One comparison per record: `Crc32(payload) != ReadU32(log, pos + 4)` means it's damaged.
+
+**Ask**
+- *Why a checksum per record rather than one for the whole file?* The log is appended forever and replayed record by record. A per-record checksum says exactly which record is bad and keeps everything before it; a whole-file one would need rewriting on every append and couldn't say where the damage is.
+- *CRC or a cryptographic hash?* A CRC detects accidental corruption cheaply (CPUs have instructions for CRC-32C); a hash like SHA-256 is for deliberate tampering and costs far more.
 
 ### Step 3: the power failed mid-write
 
@@ -129,24 +167,73 @@ constexpr size_t kHeader = 8;
 
 // Clean
 auto r = Replay(log);
-assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size());
+assert(r.status == Status::Clean && r.records.size() == 4 && r.valid_bytes == log.size() && "Replay() should read a clean log fully and report Clean");
 
 // Torn tail: every possible crash point inside the last record
 size_t last_start = log.size() - (kHeader + 8);
 for (size_t cut = last_start + 1; cut < log.size(); ++cut) {
   auto t = Replay(std::string_view(log).substr(0, cut));
-  assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start);
+  assert(t.status == Status::TornTail && t.records.size() == 3 && t.valid_bytes == last_start && "Replay() should treat a cut inside the last record as a torn tail");
 }
 
 // Bad checksum on the last record = torn; in the middle = corrupt
 std::string bad_last = log;
 bad_last.back() ^= 1;
-assert(Replay(bad_last).status == Status::TornTail);
+assert(Replay(bad_last).status == Status::TornTail && "Replay() should treat a bad checksum on the last record as torn");
 std::string bad_mid = log;
 bad_mid[kHeader + 2] ^= 1;  // inside the first payload
 auto m = Replay(bad_mid);
-assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0);
+assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 && "Replay() should report a bad checksum mid-log as Corrupt, keep nothing");
 ```
+
+**If stuck** (smallest nudge first)
+- If the power fails during an append, which record can be incomplete?
+- Keep everything before the first bad record and report where the good data ends; a bad record at the end means something different from one in the middle.
+- Short header or short payload is torn; a bad checksum on the last record is torn too; a bad checksum mid-log, or a length over the limit, is corrupt.
+
+**Watch for**
+- Crashing, or throwing away the whole log, on a torn tail.
+- Silently skipping corruption in the middle: someone must look before data is lost.
+
+**Other solutions that are fine**
+- A loop that just breaks at the first short or bad record and returns `valid_bytes`: simpler; telling torn from corrupt is the fuller version.
+- Skipping the bad record and carrying on: only if records are independent and losing one is acceptable; needs a way to find the next record (fixed-size blocks, or a magic marker).
+
+**Ask**
+- *Is it safe to drop the torn record?* Yes, if the writer only reported success after `fsync` returned: a torn record was never acknowledged. That's why the order is append, fsync, then reply.
+- *Why truncate to `valid_bytes` before appending again?* Otherwise new records land after the garbage, and the next replay stops at the garbage and loses them all.
+- *How can a complete-looking record at the end have a bad checksum?* The disk or page cache may write the pages of one write out of order, so the length reaches disk while part of the payload doesn't. That's why a bad checksum on the last record counts as torn, not corrupt.
+
+### Extra: a large file in chunks
+
+> The log is 50 GB. Read it with a fixed 4 KB buffer.
+
+Expected shape: `ReplayFile(path, chunk)`, returning a `ReplayResult`.
+
+Test to add (same four-record `log`, `last_start` from step 3):
+
+```cpp
+#include <cstdio>
+
+const char* path = "wal_test.log";
+std::string torn = log.substr(0, log.size() - 5);
+std::FILE* f = std::fopen(path, "wb");
+std::fwrite(torn.data(), 1, torn.size(), f);
+std::fclose(f);
+auto fr = ReplayFile(path, 7);
+assert(fr.status == Status::TornTail && fr.records.size() == 3 && fr.valid_bytes == last_start && "ReplayFile() should stop at the torn tail across chunk boundaries");
+assert(fr.records[2].size() == 5000 && "ReplayFile() should reassemble a record spanning many chunks");
+std::remove(path);
+```
+
+**If stuck** (smallest nudge first)
+- What happens to a record that starts near the end of one chunk?
+- Keep its unfinished bytes and add the next chunk to them before parsing again.
+- Carry the leftover bytes forward, append each chunk, parse again; at end of file whatever is left is the tail.
+
+**Other solutions that are fine**
+- `mmap` the file and parse in place: simple, but a file truncated underneath can deliver `SIGBUS`.
+- Read the header first, then exactly the payload size: no leftover bytes to carry between reads.
 
 ---
 
@@ -154,55 +241,7 @@ assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0);
 
 [`solution.cpp`](solution.cpp): `ParseA` for step 1, `Replay` for steps 2 and 3, `ReplayFile` for the extra, all tested in its `main()`. In your file `ParseA` is `Parse`. It writes its own `LoadLE32` instead of the starter's `ReadU32`.
 
-- **Step 1:** before reading a header, check there are 8 bytes left. Check the payload fits as a subtraction, `len > size - pos - 8`, not `pos + 8 + len > size`, which can overflow. Reject any length over a sanity limit (16 MB) so garbage never becomes a 4 GB allocation.
+- **Step 1:** check 8 bytes remain before a header, check the payload fits by subtraction, and cap lengths at 16 MB.
 - **Step 2:** one comparison per record: `Crc32(payload) != stored_crc`.
-- **Step 3:** stop at the first bad record, keep everything before it, and return `valid_bytes`, where the file should be truncated. Short header or short payload is a torn tail. A bad checksum on the *last* record is a torn tail too (pages written out of order); a bad checksum in the middle, or a length over the limit, is corruption.
-- **Extra:** read fixed chunks, keep the unfinished bytes of a record that spans the boundary, append the next chunk and parse again; at end of file whatever is left is the tail. Tested with a 7-byte buffer.
-
-Other designs that are fine: `std::memcpy` into a `uint32_t` plus a byte swap on big-endian machines (`std::endian`, `std::byteswap` in C++23); returning offsets or `string_view`s instead of copies; an iterator or callback per record instead of a vector. For step 3, a simpler loop that just breaks at the first short or bad record and returns `valid_bytes` is fine; telling torn from corrupt is the fuller version. Policies on a bad record:
-
-| Policy | When it fits |
-| --- | --- |
-| Stop at the first bad record, truncate there (the solution, for the tail) | The usual choice: a torn tail is expected after a crash, and those writes were never acknowledged as durable |
-| Stop and refuse to start on corruption in the middle (the solution) | Safest: someone must look before data is silently lost |
-| Skip the bad record and carry on | Only if records are independent and losing one is acceptable; needs a way to find the next record (fixed-size blocks, or a magic marker) |
-
----
-
-## 4. What you may run into
-
-**Common mistakes**
-- Reading the length with `*reinterpret_cast<const uint32_t*>`: unaligned access and a strict-aliasing violation, both undefined behaviour.
-- Ignoring byte order.
-- Checking `pos + 8 + len <= size`, which can overflow.
-- Trusting a garbage length and allocating 4 GB, or reading past the buffer.
-- Crashing, or throwing away the whole log, on a torn tail.
-- Silently skipping corruption in the middle.
-
-**Questions and answers**
-- *Why not just cast the bytes to a `uint32_t` pointer?* The address may not be 4-byte aligned, and reading a char buffer through a `uint32_t` pointer breaks strict aliasing: undefined behaviour, even if x86 usually tolerates it. `memcpy`, or assembling the bytes with shifts, is defined and compiles to the same single load. The byte order must be explicit too, or the file means something different on a big-endian machine.
-- *Why the 16 MB limit?* A corrupt length could be 4 billion. Never trust lengths read from disk or the network.
-- *Why a checksum per record rather than one for the whole file?* The log is appended forever and replayed record by record. A per-record checksum says exactly which record is bad and keeps everything before it; a whole-file checksum would need rewriting on every append and couldn't say where the damage is.
-- *CRC or a cryptographic hash?* A CRC detects accidental corruption cheaply (CPUs have instructions for CRC-32C); a hash like SHA-256 is for deliberate tampering and costs far more.
-- *Is it safe to drop the torn record?* Yes, if the writer only reported success after `fsync` returned. A torn record was never acknowledged, so no client was told it's durable. That's why the order is append, fsync, then reply.
-- *Why truncate to `valid_bytes` before appending again?* Otherwise new records land after the garbage, and the next replay stops at the garbage and loses them all.
-- *How can a complete-looking record at the end have a bad checksum?* The disk or page cache may write the pages of one write out of order, so the length reaches disk while part of the payload doesn't. That's why the checksum covers the payload, and why a bad checksum on the last record counts as torn, not corrupt.
-
-**Extras, if there's time**
-- "The log is 50 GB. Read it with a fixed 4 KB buffer." (in the solution as `ReplayFile(path, chunk)`). Alternatives: `mmap` the file and parse in place (simple, but a file truncated underneath can deliver `SIGBUS`), or read the header first and then exactly the payload size.
-
-  Test to add (same four-record `log`, `last_start` from step 3):
-
-  ```cpp
-  #include <cstdio>
-
-  const char* path = "wal_test.log";
-  std::string torn = log.substr(0, log.size() - 5);
-  std::FILE* f = std::fopen(path, "wb");
-  std::fwrite(torn.data(), 1, torn.size(), f);
-  std::fclose(f);
-  auto fr = ReplayFile(path, 7);
-  assert(fr.status == Status::TornTail && fr.records.size() == 3 && fr.valid_bytes == last_start);
-  assert(fr.records[2].size() == 5000);
-  std::remove(path);
-  ```
+- **Step 3:** stop at the first bad record, keep what's before it, return `valid_bytes`; torn at the end, corrupt in the middle.
+- **Extra:** carry a spanning record's leftover bytes into the next chunk; tested with a 7-byte buffer.

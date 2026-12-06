@@ -22,5 +22,5 @@ int main() {
     if (++calls < 3) return std::unexpected(Error{true, "busy"});
     return 42;
   };
-  assert(Retry(flaky, 5) == 42 && calls == 3);
+  assert(Retry(flaky, 5) == 42 && calls == 3 && "Retry() should return the value after two retryable failures");
 }

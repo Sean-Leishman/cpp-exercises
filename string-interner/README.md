@@ -119,7 +119,7 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
 
 > A million symbols: what does each one cost in memory? Pack the characters into a few big blocks instead of one allocation per name. `name()` must stay valid for as long as the interner lives.
 
-Test to add (a string bigger than a block, then enough small ones to fill several blocks):
+Test to add (one very large string, then enough small ones to fill several blocks):
 
 ```cpp
 {
@@ -143,7 +143,7 @@ Test to add (a string bigger than a block, then enough small ones to fill severa
   arena_.append(s);            // ✗ may reallocate, moving every viewed char
   return std::string_view(arena_).substr(off, s.size());
   ```
-- A string bigger than a block (the test uses 40,000 characters) with nowhere to go.
+- A very large string (the test uses 40,000 characters) with no path of its own: it overruns small blocks or wastes most of one.
   ```cpp
   if (used_ + s.size() > kBlock) { blocks_.push_back(std::make_unique<char[]>(kBlock)); used_ = 0; }
   std::memcpy(blocks_.back().get() + used_, s.data(), s.size());  // ✗ overruns when s.size() > kBlock

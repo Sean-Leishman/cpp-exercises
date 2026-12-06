@@ -16,7 +16,7 @@ class Interner {
 
 int main() {
   Interner in;
-  Id a = in.intern("AAPL"), m = in.intern("MSFT");
+  auto a = in.intern("AAPL"), m = in.intern("MSFT");
   assert(a != m && in.intern("AAPL") == a && "intern() should give distinct ids and the same id for a repeat");
   for (int i = 0; i < 1000; ++i) in.intern("S" + std::to_string(i));
   assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" && "name() should still return the original strings after growth");

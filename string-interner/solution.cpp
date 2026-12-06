@@ -126,7 +126,7 @@ class InternerConcurrent {
 template <class I>
 void BasicTest() {
   I in;
-  Id a = in.intern("apple"), b = in.intern("banana");
+  auto a = in.intern("apple"), b = in.intern("banana");
   std::string s = "apple";
   assert(in.intern(s) == a && a != b && "intern() should give distinct ids and the same id for a repeat");
   for (int i = 0; i < 5000; ++i) in.intern("k" + std::to_string(i));  // force growth
@@ -146,14 +146,14 @@ int main(int argc, char**) {
   {
     InternerC c;
     std::string big(40000, 'x');
-    Id id = c.intern(big);
+    auto id = c.intern(big);
     for (int i = 0; i < 20000; ++i) c.intern("w" + std::to_string(i));
     assert(c.name(id) == big && c.intern(big) == id && "name() should still return a large string after many interns");
   }
   {
     InternerConcurrent in;
     std::vector<std::thread> ts;
-    std::vector<std::vector<Id>> got(4);
+    std::vector<std::vector<decltype(in.intern(""))>> got(4);
     for (int t = 0; t < 4; ++t)
       ts.emplace_back([&, t] {
         for (int i = 0; i < 2000; ++i) got[t].push_back(in.intern("s" + std::to_string(i % 500)));

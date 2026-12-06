@@ -38,7 +38,7 @@ class Interner {
 // ---- Tests ----
 int main() {
   Interner in;
-  Id a = in.intern("AAPL"), m = in.intern("MSFT");
+  auto a = in.intern("AAPL"), m = in.intern("MSFT");
   assert(a != m && in.intern("AAPL") == a && "intern() should give distinct ids and the same id for a repeat");
   for (int i = 0; i < 1000; ++i) in.intern("S" + std::to_string(i));
   assert(in.name(a) == "AAPL" && in.name(m) == "MSFT" && "name() should still return the original strings after growth");
@@ -81,7 +81,7 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
 ```cpp
 {
   Interner in;
-  Id a = in.intern("apple"), b = in.intern("banana");
+  auto a = in.intern("apple"), b = in.intern("banana");
   std::string s = "apple";
   assert(in.intern(s) == a && a != b && "intern() should give distinct ids and the same id for a repeat");
   for (int i = 0; i < 5000; ++i) in.intern("k" + std::to_string(i));  // force growth
@@ -125,7 +125,7 @@ Test to add (one very large string, then enough small ones to fill several block
 {
   Interner c;
   std::string big(40000, 'x');
-  Id id = c.intern(big);
+  auto id = c.intern(big);
   for (int i = 0; i < 20000; ++i) c.intern("w" + std::to_string(i));
   assert(c.name(id) == big && c.intern(big) == id && "name() should still return a large string after many interns");
 }
@@ -165,7 +165,7 @@ Test to add:
 {
   Interner in;
   std::vector<std::thread> ts;
-  std::vector<std::vector<Id>> got(4);
+  std::vector<std::vector<decltype(in.intern(""))>> got(4);
   for (int t = 0; t < 4; ++t)
     ts.emplace_back([&, t] {
       for (int i = 0; i < 2000; ++i) got[t].push_back(in.intern("s" + std::to_string(i % 500)));

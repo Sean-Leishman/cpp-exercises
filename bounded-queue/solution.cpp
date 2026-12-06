@@ -23,8 +23,8 @@ class QueueA {
   }
   T pop() {
     std::unique_lock lk(m_);
-    not_empty_.wait(lk,
-                    [this] { return !q_.empty(); });  // predicate: spurious wake-ups, missed notify
+    // predicate: spurious wake-ups, missed notify
+    not_empty_.wait(lk, [this] { return !q_.empty(); });
     T v = std::move(q_.front());
     q_.pop_front();
     return v;
@@ -146,8 +146,8 @@ int main() {
       assert(q.pop() == 1 && q.pop() == 2 &&
              "pop() should wait for and return items in push order");
     });
-    std::this_thread::sleep_for(
-        std::chrono::milliseconds(50));  // consumer is now waiting on an empty queue
+    // consumer is now waiting on an empty queue
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
     q.push(1);
     q.push(2);
     consumer.join();
@@ -162,8 +162,8 @@ int main() {
         assert(q.pop() == 1 && q.pop() == 2 &&
                "pop() should wait for and return items in push order");
       });
-      std::this_thread::sleep_for(
-          std::chrono::milliseconds(50));  // consumer is now waiting on an empty queue
+      // consumer is now waiting on an empty queue
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
       q.push(1);
       q.push(2);
       consumer.join();

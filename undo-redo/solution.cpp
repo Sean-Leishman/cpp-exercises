@@ -132,8 +132,8 @@ class Editor {
     std::visit(
         [&](const auto& op) {
           using T = std::decay_t<decltype(op)>;
-          bool insert_now =
-              std::is_same_v<T, Insert> != reverse;  // undoing an insert erases, and so on
+          // undoing an insert erases, and so on
+          bool insert_now = std::is_same_v<T, Insert> != reverse;
           if (insert_now) {
             text_.insert(op.pos, op.s);
           } else {

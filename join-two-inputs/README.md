@@ -9,13 +9,17 @@ Algorithms: merge join, duplicate keys, hash join. How databases actually join. 
 | 3 | Unsorted inputs: hash join | 12–18 |
 | Extra | Left outer join; which algorithm when | spare time |
 
+Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+
 ---
 
-## 1. Send this
+## Step 1 — Sorted inputs, unique keys (0–6 min)
+
+**Send:**
 
 > Two lists of rows, each with a key and a value, both sorted by key. Return every pair of rows with equal keys, like a SQL join. Make the test in `main()` pass, and add tests as you go.
 
-Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+**Starter file** (send with the prompt):
 
 ```cpp
 #include <cassert>
@@ -44,10 +48,13 @@ int main() {
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Both inputs are sorted: if the left key is smaller than the right key, can that left row match anything further right?
-- Two indices, one per input, that only ever move forward.
-- Advance whichever side has the smaller key; on equal keys emit and advance both.
+1. Both inputs are sorted: if the left key is smaller than the right key, can that left row match anything further right?
+2. Two indices, one per input, that only ever move forward.
+3. Advance whichever side has the smaller key; on equal keys emit and advance both.
 
 **Watch for**
 - Not moving past the nested loop when told the inputs are sorted.
@@ -66,14 +73,16 @@ int main() {
 - Binary-search each left key in the right input: O(n log m), good when one side is tiny.
 
 **Ask**
-- *What does the merge join cost?* O(n + m): each step moves one pointer forward and neither ever goes back. Memory beyond the output is constant.
-- *A key appears twice on the left and three times on the right. What does your code output?* Leads straight into step 2.
+- **What does the merge join cost?**<br>O(n + m): each step moves one pointer forward and neither ever goes back. Memory beyond the output is constant.
+- **A key appears twice on the left and three times on the right. What does your code output?**<br>Leads straight into step 2.
+
+</details>
 
 ---
 
-## 2. Then send these, one at a time
+## Step 2 — Duplicate keys (6–12 min)
 
-### Step 2: duplicate keys
+**Send:**
 
 > Keys can repeat in both inputs. A join returns every combination.
 
@@ -91,10 +100,13 @@ Test to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Key 2 appears twice on the left and three times on the right: how many rows should come out, and how many does your loop emit?
-- On equal keys, work with the whole run of that key on each side, not single rows.
-- Find where each run ends, emit every pair from the two runs, then jump both indices to the run ends.
+1. Key 2 appears twice on the left and three times on the right: how many rows should come out, and how many does your loop emit?
+2. On equal keys, work with the whole run of that key on each side, not single rows.
+3. Find where each run ends, emit every pair from the two runs, then jump both indices to the run ends.
 
 **Watch for**
 - Advancing both pointers after one match: one pair per run of duplicates instead of every pair.
@@ -122,10 +134,16 @@ Test to add:
   ```
 
 **Ask**
-- *Two runs of 10,000 equal keys each. How big is the output?* 100 million rows: a join's output can be much bigger than its inputs. That's why databases estimate join sizes before choosing a plan.
-- *How would you return results without holding them all in memory?* An iterator or a callback per row, streaming them out.
+- **Two runs of 10,000 equal keys each. How big is the output?**<br>100 million rows: a join's output can be much bigger than its inputs. That's why databases estimate join sizes before choosing a plan.
+- **How would you return results without holding them all in memory?**<br>An iterator or a callback per row, streaming them out.
 
-### Step 3: unsorted inputs
+</details>
+
+---
+
+## Step 3 — Unsorted inputs (12–18 min)
+
+**Send:**
 
 > Now the inputs arrive in any order.
 
@@ -157,10 +175,13 @@ Tests to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Without sorted order, how do you find the rows with a given key without scanning the whole other input?
-- Put one input in a hash table keyed by key, then stream the other past it.
-- Build an `unordered_map<int, vector<...>>` on the smaller input, probe with the larger, and keep `left`/`right` the right way round.
+1. Without sorted order, how do you find the rows with a given key without scanning the whole other input?
+2. Put one input in a hash table keyed by key, then stream the other past it.
+3. Build an `unordered_map<int, vector<...>>` on the smaller input, probe with the larger, and keep `left`/`right` the right way round.
 
 **Watch for**
 - Choosing the build side by size but not swapping `left`/`right` back in the output.
@@ -175,10 +196,16 @@ Tests to add:
 - `std::unordered_multimap` for the table: same idea, different container.
 
 **Ask**
-- *Hash join or sort then merge: how do you choose?* Hash join is O(n + m) and needs the smaller side in memory. Sort-merge costs O(n log n) to sort but needs little memory, produces sorted output, and is free if the inputs are already sorted (an index, or files sorted by key). If neither fits in memory, both have disk-based versions (grace hash join, external sort).
-- *Why build the table on the smaller side?* Memory is proportional to the build side, and probing is a streaming pass over the bigger one.
+- **Hash join or sort then merge: how do you choose?**<br>Hash join is O(n + m) and needs the smaller side in memory. Sort-merge costs O(n log n) to sort but needs little memory, produces sorted output, and is free if the inputs are already sorted (an index, or files sorted by key). If neither fits in memory, both have disk-based versions (grace hash join, external sort).
+- **Why build the table on the smaller side?**<br>Memory is proportional to the build side, and probing is a streaming pass over the bigger one.
 
-### Extra: left outer join
+</details>
+
+---
+
+## Extra — Left outer join
+
+**Send:**
 
 > Keep left rows that have no match, with an empty right value.
 
@@ -194,10 +221,13 @@ Test to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- What should the output row hold for a left row that matches nothing?
-- The right value becomes optional.
-- In the step 2 merge, when a left key has no run on the right, emit each of its rows with `nullopt`.
+1. What should the output row hold for a left row that matches nothing?
+2. The right value becomes optional.
+3. In the step 2 merge, when a left key has no run on the right, emit each of its rows with `nullopt`.
 
 **Watch for**
 - Skipping left rows whose run on the right is empty: that's the inner join again.
@@ -209,11 +239,13 @@ Test to add:
   ```
 
 **Ask**
-- *Which join does SQL use for a query with WHERE on an indexed column?* Often a nested-loop join using the index: for each row on one side, an index lookup on the other.
+- **Which join does SQL use for a query with WHERE on an indexed column?**<br>Often a nested-loop join using the index: for each row on one side, an index lookup on the other.
+
+</details>
 
 ---
 
-## 3. Solution
+## Solution
 
 [`solution.cpp`](solution.cpp): one function per step (`MergeJoinUnique`, `MergeJoin`, `HashJoin`) plus the extra, all tested in its `main()`.
 

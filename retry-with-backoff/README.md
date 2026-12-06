@@ -9,13 +9,17 @@ Error handling and time: retries, exponential backoff with jitter, a deadline, r
 | 3 | An overall deadline; only retry retryable errors | 10–16 |
 | Extra | Cancellation from another thread | spare time |
 
+Build and run: `clang++ -std=c++23 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+
 ---
 
-## 1. Send this
+## Step 1 — Up to N attempts (0–5 min)
+
+**Send:**
 
 > A call to another service sometimes fails because it's busy. Write a function that retries it. Make the test in `main()` pass, and add tests as you go.
 
-Build and run: `clang++ -std=c++23 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+**Starter file** (send with the prompt):
 
 ```cpp
 #include <cassert>
@@ -47,10 +51,13 @@ int main() {
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- *If the last attempt fails too, what should the caller get back?*
-- A `std::expected` is false when it holds an error: keep calling while it's false and attempts remain.
-- Call once before the loop, retry from attempt 1, and return whatever the last call gave.
+1. *If the last attempt fails too, what should the caller get back?*
+2. A `std::expected` is false when it holds an error: keep calling while it's false and attempts remain.
+3. Call once before the loop, retry from attempt 1, and return whatever the last call gave.
 
 **Watch for**
 - Returning a bare `false` instead of the last error.
@@ -64,14 +71,16 @@ int main() {
   ```
 
 **Ask**
-- *If every attempt fails, what should it return?* The last error, so the caller sees why it failed. Returning a bare `false` loses that.
-- *1,000 clients each retry instantly against an overloaded service. What happens?* They hammer it harder (a retry storm), so wait between attempts.
+- **If every attempt fails, what should it return?**<br>The last error, so the caller sees why it failed. Returning a bare `false` loses that.
+- **1,000 clients each retry instantly against an overloaded service. What happens?**<br>They hammer it harder (a retry storm), so wait between attempts.
+
+</details>
 
 ---
 
-## 2. Then send these, one at a time
+## Step 2 — Backoff with jitter (5–10 min)
 
-### Step 2: backoff with jitter
+**Send:**
 
 > The service is overloaded and 1,000 clients each retry instantly. Wait between attempts: exponential backoff with a cap and jitter. Pass the sleep in so tests record the delays instead of waiting.
 
@@ -116,10 +125,13 @@ Test to add (write the new `Retry` as an overload, so the step 1 test still runs
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- *If 1,000 clients all wait exactly the same time, when do they retry?*
-- Double the wait each attempt up to a cap, then pick a random wait between 0 and that.
-- `min(cap, base << attempt)`, then a `uniform_int_distribution` over `[0, that]`; call the passed-in `sleep` before each retry.
+1. *If 1,000 clients all wait exactly the same time, when do they retry?*
+2. Double the wait each attempt up to a cap, then pick a random wait between 0 and that.
+3. `min(cap, base << attempt)`, then a `uniform_int_distribution` over `[0, that]`; call the passed-in `sleep` before each retry.
 
 **Watch for**
 - No cap, so the delay grows to hours or the shift overflows.
@@ -136,10 +148,16 @@ Test to add (write the new `Retry` as an overload, so the step 1 test still runs
   ```
 
 **Ask**
-- *Why the randomness?* Clients that failed at the same moment would otherwise retry at the same moments too, in synchronised waves. Jitter spreads them out. "Full jitter" (uniform between 0 and the backoff) spreads load best.
-- *How do you test this without waiting?* Pass the sleep function (and the clock, and the random generator) in; tests record what it would have slept.
+- **Why the randomness?**<br>Clients that failed at the same moment would otherwise retry at the same moments too, in synchronised waves. Jitter spreads them out. "Full jitter" (uniform between 0 and the backoff) spreads load best.
+- **How do you test this without waiting?**<br>Pass the sleep function (and the clock, and the random generator) in; tests record what it would have slept.
 
-### Step 3: a deadline, and errors not worth retrying
+</details>
+
+---
+
+## Step 3 — A deadline, and errors not worth retrying (10–16 min)
+
+**Send:**
 
 > Give up after an overall deadline, and don't retry errors that can't succeed.
 
@@ -173,10 +191,13 @@ Tests to add (another overload of `Retry`, so the earlier tests still run):
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- *Which failures could succeed if you tried again, and which never will?*
-- Check `retryable` before waiting, and check the clock before sleeping rather than after.
-- Return at once on success or a permanent error; return if `now() + wait >= deadline`.
+1. *Which failures could succeed if you tried again, and which never will?*
+2. Check `retryable` before waiting, and check the clock before sleeping rather than after.
+3. Return at once on success or a permanent error; return if `now() + wait >= deadline`.
 
 **Watch for**
 - Retrying everything forever, including errors that will fail the same way.
@@ -196,11 +217,15 @@ Tests to add (another overload of `Retry`, so the earlier tests still run):
 - Never asking whether the operation is safe to repeat.
 
 **Ask**
-- *Which errors should you retry?* Ones that might succeed later: timeouts, "busy" or "unavailable", a dropped connection. Not ones that will fail the same way: bad input, permission denied, not found. Retrying those just wastes time and load.
-- *Is it safe to retry a request that timed out?* Only if it's idempotent: the first attempt may have succeeded and only the reply was lost. Retrying "debit £100" could debit twice; fix it with an idempotency key the server deduplicates on.
-- *Why a deadline as well as an attempt limit?* The caller cares about total time, not attempt counts; backoff makes later attempts slower. Many systems pass the deadline down to the service so it can give up too.
+- **Which errors should you retry?**<br>Ones that might succeed later: timeouts, "busy" or "unavailable", a dropped connection. Not ones that will fail the same way: bad input, permission denied, not found. Retrying those just wastes time and load.
+- **Is it safe to retry a request that timed out?**<br>Only if it's idempotent: the first attempt may have succeeded and only the reply was lost. Retrying "debit £100" could debit twice; fix it with an idempotency key the server deduplicates on.
+- **Why a deadline as well as an attempt limit?**<br>The caller cares about total time, not attempt counts; backoff makes later attempts slower. Many systems pass the deadline down to the service so it can give up too.
 
-### Extra: cancellation from another thread
+</details>
+
+---
+
+## Extra — Cancellation from another thread
 
 Cancellation from another thread (in the solution). Expected shape: `Result RetryCancellable(op, const Backoff& b, std::mt19937& rng, std::stop_token st)`. Test: request a stop during a 5-second backoff and check it returns at once.
 
@@ -227,10 +252,13 @@ Cancellation from another thread (in the solution). Expected shape: `Result Retr
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- *While the thread sleeps through a 5-second backoff, how could anyone wake it?*
-- A plain sleep can't be interrupted; a condition-variable wait can.
-- `condition_variable_any::wait_for(lk, st, wait, pred)` returns early on stop; then return a "cancelled" error.
+1. *While the thread sleeps through a 5-second backoff, how could anyone wake it?*
+2. A plain sleep can't be interrupted; a condition-variable wait can.
+3. `condition_variable_any::wait_for(lk, st, wait, pred)` returns early on stop; then return a "cancelled" error.
 
 **Watch for**
 - A plain `sleep_for` that blocks shutdown for seconds.
@@ -241,9 +269,11 @@ Cancellation from another thread (in the solution). Expected shape: `Result Retr
   }
   ```
 
+</details>
+
 ---
 
-## 3. Solution
+## Solution
 
 [`solution.cpp`](solution.cpp): one function per step (`RetryA`, `RetryB`, `RetryC`) plus the extra, all tested in its `main()`.
 

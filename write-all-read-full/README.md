@@ -8,15 +8,19 @@ Systems: short writes, EINTR, an RAII file, and replacing a file durably. About 
 | 2 | Retry interruptions, report other errors; `ReadFull` | 5–10 |
 | 3 | An RAII file; replace a file durably | 10–18 |
 
+Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+
 ---
 
-## 1. Send this
+## Step 1 — Write every byte despite short writes (0–5 min)
+
+**Send:**
 
 > `write()` can write fewer bytes than you asked for, or be interrupted. Write a function that writes all of a buffer to a file descriptor, or reports why it couldn't. Make the test in `main()` pass, and add tests as you go.
 
-Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
-
 The system call is passed in as a function, so tests can simulate short writes and interruptions.
+
+**Starter file** (send with the prompt):
 
 ```cpp
 #include <cassert>
@@ -48,10 +52,13 @@ int main() {
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- What should happen to the bytes `write()` didn't take?
-- Call it again, in a loop, until nothing is left.
-- After each call, drop the written bytes from the front of `data` with `remove_prefix(n)`.
+1. What should happen to the bytes `write()` didn't take?
+2. Call it again, in a loop, until nothing is left.
+3. After each call, drop the written bytes from the front of `data` with `remove_prefix(n)`.
 
 **Watch for**
 - A single `write()` call.
@@ -70,14 +77,16 @@ int main() {
   ```
 
 **Ask**
-- *When does `write()` write less than you asked?* Pipes and sockets whose buffer is nearly full, a disk that fills up mid-write, a signal arriving after some bytes were written, very large writes. On a regular local file it rarely happens, which is why the bug survives testing.
-- *What about a non-blocking socket?* `write` returns `EAGAIN` when it can't take more; wait for it to become writable (`poll` or `epoll`) instead of looping.
+- **When does `write()` write less than you asked?**<br>Pipes and sockets whose buffer is nearly full, a disk that fills up mid-write, a signal arriving after some bytes were written, very large writes. On a regular local file it rarely happens, which is why the bug survives testing.
+- **What about a non-blocking socket?**<br>`write` returns `EAGAIN` when it can't take more; wait for it to become writable (`poll` or `epoll`) instead of looping.
+
+</details>
 
 ---
 
-## 2. Then send these, one at a time
+## Step 2 — Interruptions, errors, and the read side (5–10 min)
 
-### Step 2: interruptions, errors, and the read side
+**Send:**
 
 > Sometimes `write()` fails with `EINTR` because a signal arrived. Handle that, and report any other error. Then write `ReadFull`: read exactly `want` bytes unless the file ends first.
 
@@ -125,10 +134,13 @@ Tests to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Which errors mean "try again" and which mean "give up"?
-- Only `EINTR` is retried; anything else returns `errno` straight away.
-- `ReadFull` is the same loop plus one case: `read()` returning `0` is end of file, so stop and return what you have.
+1. Which errors mean "try again" and which mean "give up"?
+2. Only `EINTR` is retried; anything else returns `errno` straight away.
+3. `ReadFull` is the same loop plus one case: `read()` returning `0` is end of file, so stop and return what you have.
 
 **Watch for**
 - Retrying every error forever: `EINTR` is the only one to retry here.
@@ -156,7 +168,13 @@ Tests to add:
     return {errno, std::generic_category()};
   ```
 
-### Step 3: an RAII file, and replacing a file durably
+</details>
+
+---
+
+## Step 3 — An RAII file, and replacing a file durably (10–18 min)
+
+**Send:**
 
 > Wrap a file descriptor in a class that closes it for you. Then use it to replace a file so readers see the old contents or the new, never half, even after a crash.
 
@@ -203,10 +221,13 @@ Test to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Who closes the descriptor on every early return? And what does a crash halfway through overwriting a file leave?
-- Own the fd in a move-only class; write the new contents beside the target, then swap the name over.
-- Temporary file, `fsync`, close, `rename` over the target, then `fsync` the directory.
+1. Who closes the descriptor on every early return? And what does a crash halfway through overwriting a file leave?
+2. Own the fd in a move-only class; write the new contents beside the target, then swap the name over.
+3. Temporary file, `fsync`, close, `rename` over the target, then `fsync` the directory.
 
 **Watch for**
 - Believing `write()` returning means the data is on disk.
@@ -234,14 +255,16 @@ Test to add:
   ```
 
 **Ask**
-- *What does it mean that `write()` returned success?* The data reached the kernel's page cache, not the disk. Durability needs `fsync`.
-- *Why write to a temporary file and rename, instead of overwriting?* A crash halfway through an overwrite leaves a mix of old and new bytes. `rename()` replaces the name atomically, so readers see one version or the other. `fsync` the file before the rename so the new contents are on disk, and `fsync` the directory after so the rename is.
-- *`close()` returned `EINTR`. Retry it?* Not on Linux: the descriptor is already freed, and a retry could close another thread's newly opened file.
-- *Why can't the destructor report a `close()` error?* Destructors can't usefully return or throw errors, so `Close()` exists for callers who need to check. The error from `close()` can mean an earlier write failed (e.g. on NFS).
+- **What does it mean that `write()` returned success?**<br>The data reached the kernel's page cache, not the disk. Durability needs `fsync`.
+- **Why write to a temporary file and rename, instead of overwriting?**<br>A crash halfway through an overwrite leaves a mix of old and new bytes. `rename()` replaces the name atomically, so readers see one version or the other. `fsync` the file before the rename so the new contents are on disk, and `fsync` the directory after so the rename is.
+- **`close()` returned `EINTR`. Retry it?**<br>Not on Linux: the descriptor is already freed, and a retry could close another thread's newly opened file.
+- **Why can't the destructor report a `close()` error?**<br>Destructors can't usefully return or throw errors, so `Close()` exists for callers who need to check. The error from `close()` can mean an earlier write failed (e.g. on NFS).
+
+</details>
 
 ---
 
-## 3. Solution
+## Solution
 
 [`solution.cpp`](solution.cpp): `WriteAll`, `ReadFull`, the `File` class and `WriteFileAtomically`, all tested in its `main()`.
 
@@ -251,6 +274,6 @@ Test to add:
 
 ---
 
-## 4. What you may run into
+## What you may run into
 
 - Ignoring return values: every call here can fail or do less than asked.

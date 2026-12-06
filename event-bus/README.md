@@ -9,13 +9,17 @@ Changing a container while you loop over it, and RAII subscriptions. About 25 mi
 | 3 | An RAII `Subscription` that unsubscribes on destruction | 15–22 |
 | Extra | `publish` and `subscribe` from many threads | spare time |
 
+Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+
 ---
 
-## 1. Send this
+## Step 1 — `subscribe` and `publish` (0–5 min)
+
+**Send:**
 
 > Write an event bus. Code subscribes a handler; `publish(event)` calls every handler that's subscribed. Make the test in `main()` pass, and add tests as you go.
 
-Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+**Starter file** (send with the prompt):
 
 ```cpp
 #include <cassert>
@@ -37,10 +41,13 @@ int main() {
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Where do the handlers live between `subscribe` and `publish`?
-- Store each `std::function` in a container, in subscribe order.
-- A `std::vector` of handlers; `publish` loops over it and calls each.
+1. Where do the handlers live between `subscribe` and `publish`?
+2. Store each `std::function` in a container, in subscribe order.
+3. A `std::vector` of handlers; `publish` loops over it and calls each.
 
 **Watch for**
 - A handler that subscribes during `publish`: `push_back` can reallocate the vector the loop is walking.
@@ -51,14 +58,16 @@ int main() {
   ```
 
 **Ask**
-- *A handler subscribes a new handler while `publish` is running. What happens?* `push_back` may reallocate the vector, which invalidates the loop's iterator and moves the `std::function` that's running. Undefined behaviour.
-- *Should a handler added during publish receive the current event?* A choice; most buses say no, which falls out naturally from looping over a snapshot.
+- **A handler subscribes a new handler while `publish` is running. What happens?**<br>`push_back` may reallocate the vector, which invalidates the loop's iterator and moves the `std::function` that's running. Undefined behaviour.
+- **Should a handler added during publish receive the current event?**<br>A choice; most buses say no, which falls out naturally from looping over a snapshot.
+
+</details>
 
 ---
 
-## 2. Then send these, one at a time
+## Step 2 — Unsubscribe, even from inside a handler (5–15 min)
 
-### Step 2: unsubscribe, even from inside a handler
+**Send:**
 
 > `subscribe` returns an id; add `unsubscribe(id)`. A handler may unsubscribe itself, or another handler, while `publish` is running.
 
@@ -87,10 +96,13 @@ Test to add:
 
 This test passes even with the use-after-free described below. Build with `-fsanitize=address` to see it.
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- What happens to the loop in `publish` when a handler erases an entry from the container it walks?
-- Loop over something that can't change underneath you, and don't let the running handler be destroyed mid-call.
-- Copy the ids first, look each one up again (skip it if gone), and copy the handler before calling it.
+1. What happens to the loop in `publish` when a handler erases an entry from the container it walks?
+2. Loop over something that can't change underneath you, and don't let the running handler be destroyed mid-call.
+3. Copy the ids first, look each one up again (skip it if gone), and copy the handler before calling it.
 
 **Watch for**
 - Erasing from the container inside the loop that walks it.
@@ -115,12 +127,18 @@ This test passes even with the use-after-free described below. Build with `-fsan
 - Handlers held by `shared_ptr`: fixes the use-after-free, like copying the function.
 
 **Ask**
-- *`it->second(e)` passes the tests. Is it correct?* No: if that handler unsubscribes itself, `erase` destroys the function it is running inside, and it then reads its captures from freed memory.
-- *Why did the tests pass?* Freed memory isn't cleared, so the old values are still there until something reuses it. That's why sanitizers matter.
-- *A handler throws. What should `publish` do?* A choice to make explicit: stop and propagate (later handlers miss the event), or catch, carry on, and report the errors afterwards.
-- *A handler calls `publish` from inside a handler. Is that allowed?* With a snapshot it works, but deep recursion is possible; some buses queue events published from inside a handler.
+- **`it->second(e)` passes the tests. Is it correct?**<br>No: if that handler unsubscribes itself, `erase` destroys the function it is running inside, and it then reads its captures from freed memory.
+- **Why did the tests pass?**<br>Freed memory isn't cleared, so the old values are still there until something reuses it. That's why sanitizers matter.
+- **A handler throws. What should `publish` do?**<br>A choice to make explicit: stop and propagate (later handlers miss the event), or catch, carry on, and report the errors afterwards.
+- **A handler calls `publish` from inside a handler. Is that allowed?**<br>With a snapshot it works, but deep recursion is possible; some buses queue events published from inside a handler.
 
-### Step 3: an RAII subscription
+</details>
+
+---
+
+## Step 3 — An RAII subscription (15–22 min)
+
+**Send:**
 
 > Callers forget to unsubscribe, and then a handler runs after the object it captured is gone. Make that hard to get wrong.
 
@@ -177,10 +195,13 @@ Replace the step 1 and step 2 tests with this one: `subscribe` now returns a `[[
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Which object's lifetime should decide when the handler goes away?
-- RAII: hand back an object whose destructor unsubscribes; make it move-only so exactly one owner does it.
-- Hold a `weak_ptr` to the bus's state plus the id; the destructor locks it and removes the id if the bus still exists.
+1. Which object's lifetime should decide when the handler goes away?
+2. RAII: hand back an object whose destructor unsubscribes; make it move-only so exactly one owner does it.
+3. Hold a `weak_ptr` to the bus's state plus the id; the destructor locks it and removes the id if the bus still exists.
 
 **Watch for**
 - A raw pointer to the bus inside `Subscription`: it dangles when the bus is destroyed first.
@@ -197,10 +218,14 @@ Replace the step 1 and step 2 tests with this one: `subscribe` now returns a `[[
   ```
 
 **Ask**
-- *A class captures `this` in its handler and stores the `Subscription` as a member. Where should the member go?* Last, so it's destroyed first (members are destroyed in reverse order of declaration) and the handler can't run while the other members are being torn down.
-- *Why `weak_ptr` to the bus, not a raw pointer?* A `Subscription` can outlive the bus; with a `weak_ptr` its destructor finds the bus gone and does nothing.
+- **A class captures `this` in its handler and stores the `Subscription` as a member. Where should the member go?**<br>Last, so it's destroyed first (members are destroyed in reverse order of declaration) and the handler can't run while the other members are being torn down.
+- **Why `weak_ptr` to the bus, not a raw pointer?**<br>A `Subscription` can outlive the bus; with a `weak_ptr` its destructor finds the bus gone and does nothing.
 
-### Extra: `publish` and `subscribe` from many threads
+</details>
+
+---
+
+## Extra — `publish` and `subscribe` from many threads
 
 Test to add:
 
@@ -229,10 +254,13 @@ Test to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Which part of `publish` actually needs the lock?
-- Only reading the handler set needs it; calling the handlers must happen without it.
-- Take a snapshot under the lock; `subscribe` and unsubscribe copy the map, change the copy and swap it in.
+1. Which part of `publish` actually needs the lock?
+2. Only reading the handler set needs it; calling the handlers must happen without it.
+3. Take a snapshot under the lock; `subscribe` and unsubscribe copy the map, change the copy and swap it in.
 
 **Watch for**
 - Calling handlers while holding a lock.
@@ -244,12 +272,14 @@ Test to add:
   ```
 
 **Ask**
-- *Why not just hold the lock while calling the handlers?* A handler that subscribes, unsubscribes or publishes would try to take the same lock: deadlock (or undefined behaviour with a non-recursive mutex). Holding it also serialises every publisher.
-- *After `unsubscribe()` returns, can another thread still call that handler?* Yes, if it took its snapshot just before. The real fix is making unsubscribe wait for publishes already in flight.
+- **Why not just hold the lock while calling the handlers?**<br>A handler that subscribes, unsubscribes or publishes would try to take the same lock: deadlock (or undefined behaviour with a non-recursive mutex). Holding it also serialises every publisher.
+- **After `unsubscribe()` returns, can another thread still call that handler?**<br>Yes, if it took its snapshot just before. The real fix is making unsubscribe wait for publishes already in flight.
+
+</details>
 
 ---
 
-## 3. Solution
+## Solution
 
 [`solution.cpp`](solution.cpp): one class per step (`BusA`, `BusB`, `Bus`), templated on the event type and tested with `std::string` events; `Bus` also covers the extra.
 

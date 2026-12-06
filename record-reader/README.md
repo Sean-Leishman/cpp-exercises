@@ -9,13 +9,17 @@ Storage: replay a write-ahead log safely. Bounds, byte order, checksums, a torn 
 | 3 | The power failed mid-write: recover what's valid | 12–20 |
 | Extra | Read a large file in fixed chunks; records span chunks | spare time |
 
+Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+
 ---
 
-## 1. Send this
+## Step 1 — Split the log into records, checking every bound (0–8 min)
+
+**Send:**
 
 > A database appends every change to a log file before applying it. Each record is a 4-byte length, a 4-byte checksum of the payload, then the payload, all little-endian. On restart we read the log back. Write the reader. The helpers at the top are provided; you write `Parse()`. Make the test in `main()` pass, and add tests as you go.
 
-Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+**Starter file** (send with the prompt):
 
 ```cpp
 // Log format: each record is [u32 length][u32 crc32 of payload][payload], little-endian.
@@ -74,16 +78,19 @@ int main() {
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Once you've read one record, where does the next one start?
-- Read the length at `pos`, take that many bytes after the 8-byte header, move on.
-- Loop: `len = ReadU32(log, pos)`, payload is `log.substr(pos + 8, len)`, then `pos += 8 + len`.
+1. Once you've read one record, where does the next one start?
+2. Read the length at `pos`, take that many bytes after the 8-byte header, move on.
+3. Loop: `len = ReadU32(log, pos)`, payload is `log.substr(pos + 8, len)`, then `pos += 8 + len`.
 
 **Watch for**
 - Reading the length with `*reinterpret_cast<const uint32_t*>`: unaligned access and a strict-aliasing violation, both undefined behaviour.
   ```cpp
-  uint32_t len =
-      *reinterpret_cast<const uint32_t*>(log.data() + pos);  // ✗ unaligned, breaks aliasing: UB
+  // ✗ unaligned, breaks aliasing: UB
+  uint32_t len = *reinterpret_cast<const uint32_t*>(log.data() + pos);
   ```
 - Ignoring byte order.
   ```cpp
@@ -97,13 +104,15 @@ int main() {
 - An iterator or callback per record instead of a vector: no need to hold every record at once.
 
 **Ask**
-- *Why not just cast the bytes to a `uint32_t` pointer?* The address may not be 4-byte aligned, and reading a char buffer through a `uint32_t` pointer breaks strict aliasing: undefined behaviour, even if x86 usually tolerates it. `memcpy`, or shifts, is defined and compiles to the same load; the byte order must be explicit too.
+- **Why not just cast the bytes to a `uint32_t` pointer?**<br>The address may not be 4-byte aligned, and reading a char buffer through a `uint32_t` pointer breaks strict aliasing: undefined behaviour, even if x86 usually tolerates it. `memcpy`, or shifts, is defined and compiles to the same load; the byte order must be explicit too.
+
+</details>
 
 ---
 
-## 2. Then send these, one at a time
+## Step 1, continued — Bad input
 
-### Step 1, continued: bad input
+**Send:**
 
 > What happens if the log is cut off part-way through a record, or a length field is garbage? Check every bound, and never trust a length read from disk.
 
@@ -137,10 +146,13 @@ Replace the step 1 test with this one. It runs the step 1 check through the `opt
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Before each read, how many bytes must be left in the buffer?
-- Check there's room for the header, then that the payload fits, and don't believe the length just because it's in the file.
-- Test `len > size - pos - 8` (a subtraction can't overflow) and reject any length over a sanity limit such as 16 MB.
+1. Before each read, how many bytes must be left in the buffer?
+2. Check there's room for the header, then that the payload fits, and don't believe the length just because it's in the file.
+3. Test `len > size - pos - 8` (a subtraction can't overflow) and reject any length over a sanity limit such as 16 MB.
 
 **Watch for**
 - Checking `pos + 8 + len <= size`, which can overflow.
@@ -156,24 +168,39 @@ Replace the step 1 test with this one. It runs the step 1 check through the `opt
   ```
 
 **Ask**
-- *Why the 16 MB limit?* A corrupt length could be 4 billion. Never trust lengths read from disk or the network.
+- **Why the 16 MB limit?**<br>A corrupt length could be 4 billion. Never trust lengths read from disk or the network.
 
-### Step 2: checksums
+</details>
+
+---
+
+## Step 2 — Checksums (8–12 min)
+
+**Send:**
 
 > Disks and memory occasionally flip bits. Check every record's CRC-32.
 
 Read the stored CRC from bytes 4–7, compute `Crc32(payload)`, compare. The tests for a bad checksum come with step 3, because what to do about one depends on where it is.
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- What has to be true of a payload before you accept its record?
-- The header already holds a CRC, and `Crc32` computes one.
-- One comparison per record: `Crc32(payload) != ReadU32(log, pos + 4)` means it's damaged.
+1. What has to be true of a payload before you accept its record?
+2. The header already holds a CRC, and `Crc32` computes one.
+3. One comparison per record: `Crc32(payload) != ReadU32(log, pos + 4)` means it's damaged.
 
 **Ask**
-- *Why a checksum per record rather than one for the whole file?* The log is appended forever and replayed record by record. A per-record checksum says exactly which record is bad and keeps everything before it; a whole-file one would need rewriting on every append and couldn't say where the damage is.
-- *CRC or a cryptographic hash?* A CRC detects accidental corruption cheaply (CPUs have instructions for CRC-32C); a hash like SHA-256 is for deliberate tampering and costs far more.
+- **Why a checksum per record rather than one for the whole file?**<br>The log is appended forever and replayed record by record. A per-record checksum says exactly which record is bad and keeps everything before it; a whole-file one would need rewriting on every append and couldn't say where the damage is.
+- **CRC or a cryptographic hash?**<br>A CRC detects accidental corruption cheaply (CPUs have instructions for CRC-32C); a hash like SHA-256 is for deliberate tampering and costs far more.
 
-### Step 3: the power failed mid-write
+</details>
+
+---
+
+## Step 3 — The power failed mid-write (12–20 min)
+
+**Send:**
 
 > The machine lost power while appending. What can the end of the file look like, and what should the reader do?
 
@@ -226,10 +253,13 @@ Tests to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- If the power fails during an append, which record can be incomplete?
-- Keep everything before the first bad record and report where the good data ends; a bad record at the end means something different from one in the middle.
-- Short header or short payload is torn; a bad checksum on the last record is torn too; a bad checksum mid-log, or a length over the limit, is corrupt.
+1. If the power fails during an append, which record can be incomplete?
+2. Keep everything before the first bad record and report where the good data ends; a bad record at the end means something different from one in the middle.
+3. Short header or short payload is torn; a bad checksum on the last record is torn too; a bad checksum mid-log, or a length over the limit, is corrupt.
 
 **Watch for**
 - Crashing, or throwing away the whole log, on a torn tail.
@@ -254,11 +284,17 @@ Tests to add:
 - Skipping the bad record and carrying on: only if records are independent and losing one is acceptable; needs a way to find the next record (fixed-size blocks, or a magic marker).
 
 **Ask**
-- *Is it safe to drop the torn record?* Yes, if the writer only reported success after `fsync` returned: a torn record was never acknowledged. That's why the order is append, fsync, then reply.
-- *Why truncate to `valid_bytes` before appending again?* Otherwise new records land after the garbage, and the next replay stops at the garbage and loses them all.
-- *How can a complete-looking record at the end have a bad checksum?* The disk or page cache may write the pages of one write out of order, so the length reaches disk while part of the payload doesn't. That's why a bad checksum on the last record counts as torn, not corrupt.
+- **Is it safe to drop the torn record?**<br>Yes, if the writer only reported success after `fsync` returned: a torn record was never acknowledged. That's why the order is append, fsync, then reply.
+- **Why truncate to `valid_bytes` before appending again?**<br>Otherwise new records land after the garbage, and the next replay stops at the garbage and loses them all.
+- **How can a complete-looking record at the end have a bad checksum?**<br>The disk or page cache may write the pages of one write out of order, so the length reaches disk while part of the payload doesn't. That's why a bad checksum on the last record counts as torn, not corrupt.
 
-### Extra: a large file in chunks
+</details>
+
+---
+
+## Extra — A large file in chunks
+
+**Send:**
 
 > The log is 50 GB. Read it with a fixed 4 KB buffer.
 
@@ -293,18 +329,23 @@ Test to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- What happens to a record that starts near the end of one chunk?
-- Keep its unfinished bytes and add the next chunk to them before parsing again.
-- Carry the leftover bytes forward, append each chunk, parse again; at end of file whatever is left is the tail.
+1. What happens to a record that starts near the end of one chunk?
+2. Keep its unfinished bytes and add the next chunk to them before parsing again.
+3. Carry the leftover bytes forward, append each chunk, parse again; at end of file whatever is left is the tail.
 
 **Other solutions that are fine**
 - `mmap` the file and parse in place: simple, but a file truncated underneath can deliver `SIGBUS`.
 - Read the header first, then exactly the payload size: no leftover bytes to carry between reads.
 
+</details>
+
 ---
 
-## 3. Solution
+## Solution
 
 [`solution.cpp`](solution.cpp): `ParseA` for step 1, `Replay` for steps 2 and 3, `ReplayFile` for the extra, all tested in its `main()`. In your file `ParseA` is `Parse`; it already returns the `optional` from step 1, continued, so the solution's step 1 test unwraps it. It writes its own `LoadLE32` instead of the starter's `ReadU32`.
 

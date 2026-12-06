@@ -9,13 +9,17 @@ Containers and ownership: a min-heap, cancelling safely, an RAII handle. About 2
 | 3 | An RAII handle that cancels on destruction | 15–25 |
 | Extra | A worker thread that sleeps until the next deadline; callbacks that take parameters | spare time |
 
+Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+
 ---
 
-## 1. Send this
+## Step 1 — `schedule` and `run_due`, earliest first (0–8 min)
+
+**Send:**
 
 > Write a class that runs callbacks at a given time. `schedule(due, fn)` registers `fn` to run once, at or after time `due`, and returns an id. `run_due(now)` runs everything that's due by now, earliest first. Time is just a number we pass in, so the tests don't need a real clock. Make the test in `main()` pass, and add tests as you go.
 
-Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+**Starter file** (send with the prompt):
 
 ```cpp
 #include <cassert>
@@ -42,10 +46,13 @@ int main() {
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- *Which container hands you the earliest timer cheaply, every time?*
-- A min-heap ordered by due time, with something to break ties in schedule order.
-- `std::priority_queue` of `{due, id, fn}` with a comparator on `std::tie(due, id)`, reversed.
+1. *Which container hands you the earliest timer cheaply, every time?*
+2. A min-heap ordered by due time, with something to break ties in schedule order.
+3. `std::priority_queue` of `{due, id, fn}` with a comparator on `std::tie(due, id)`, reversed.
 
 **Watch for**
 - Comparator the wrong way round: `priority_queue` is a max-heap by default, so it needs `std::greater` or a reversed comparator.
@@ -68,15 +75,17 @@ int main() {
 - A `std::map` keyed by `(due, id)`: what step 2 needs anyway.
 
 **Ask**
-- *Two timers have the same due time. Which runs first?* With a bare heap it's unspecified. Adding a sequence number (the id) to the comparison makes ties run in schedule order, so tests repeat and nothing is starved by later timers with the same time.
-- *`top()` returns a const reference. What does that cost?* You can't move the `std::function` out, so it's copied before `pop()`. Fixes: keep the functions in a separate map keyed by id, or use a container you can take elements out of (`std::map::extract`, or a vector with `std::pop_heap` then move from `back()`).
-- *Why a heap at all?* O(log n) schedule, O(1) to look at the earliest, O(log n) to remove it, in one contiguous array.
+- **Two timers have the same due time. Which runs first?**<br>With a bare heap it's unspecified. Adding a sequence number (the id) to the comparison makes ties run in schedule order, so tests repeat and nothing is starved by later timers with the same time.
+- **`top()` returns a const reference. What does that cost?**<br>You can't move the `std::function` out, so it's copied before `pop()`. Fixes: keep the functions in a separate map keyed by id, or use a container you can take elements out of (`std::map::extract`, or a vector with `std::pop_heap` then move from `back()`).
+- **Why a heap at all?**<br>O(log n) schedule, O(1) to look at the earliest, O(log n) to remove it, in one contiguous array.
+
+</details>
 
 ---
 
-## 2. Then send these, one at a time
+## Step 2 — Cancel, and callbacks that change the scheduler (8–15 min)
 
-### Step 2: cancel, and callbacks that change the scheduler
+**Send:**
 
 > Add `bool cancel(Id)`. Then: a callback, while it runs, cancels another timer and schedules a new one.
 
@@ -104,10 +113,13 @@ Test to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- *What happens to your loop if the callback it's running erases the next timer?*
-- Cancel needs to find an entry by id; safety needs each entry out of the container before its callback runs.
-- A `std::map` keyed by `(due, id)` plus an id-to-due index; in `run_due`, `extract(begin())` before calling, and look at `begin()` again each time.
+1. *What happens to your loop if the callback it's running erases the next timer?*
+2. Cancel needs to find an entry by id; safety needs each entry out of the container before its callback runs.
+3. A `std::map` keyed by `(due, id)` plus an id-to-due index; in `run_due`, `extract(begin())` before calling, and look at `begin()` again each time.
 
 **Watch for**
 - Iterating the container while calling callbacks: a callback that cancels the next timer invalidates the loop's iterator.
@@ -124,12 +136,18 @@ Test to add:
 - A timing wheel (a ring of buckets, one per tick): O(1) for everything, with a fixed tick.
 
 **Ask**
-- *A callback cancels the next timer while the loop is running. What happens?* Undefined behaviour if the loop holds an iterator to the erased element. Take the earliest entry out before calling it.
-- *A callback schedules a new timer due right now. Does it run in the same call?* With this loop, yes, so a callback that keeps rescheduling itself for now never lets `run_due` return. One fix: only run timers whose id is below the next id at the moment `run_due` started.
-- *What would you need to know before choosing a cancel design?* How many timers, how often they're cancelled, how precise the timing must be. Rare cancels favour lazy cancel; millions of timers with a coarse tick favour a timing wheel.
-- *When does `cancel` return false, and should it?* Already ran, already cancelled, or unknown id. The bool lets callers tell "I stopped it" from "too late".
+- **A callback cancels the next timer while the loop is running. What happens?**<br>Undefined behaviour if the loop holds an iterator to the erased element. Take the earliest entry out before calling it.
+- **A callback schedules a new timer due right now. Does it run in the same call?**<br>With this loop, yes, so a callback that keeps rescheduling itself for now never lets `run_due` return. One fix: only run timers whose id is below the next id at the moment `run_due` started.
+- **What would you need to know before choosing a cancel design?**<br>How many timers, how often they're cancelled, how precise the timing must be. Rare cancels favour lazy cancel; millions of timers with a coarse tick favour a timing wheel.
+- **When does `cancel` return false, and should it?**<br>Already ran, already cancelled, or unknown id. The bool lets callers tell "I stopped it" from "too late".
 
-### Step 3: an RAII handle
+</details>
+
+---
+
+## Step 3 — An RAII handle (15–25 min)
+
+**Send:**
 
 > Callbacks often capture `this`. If the object is destroyed before its timer fires, the callback uses a dead object. Make that hard to get wrong.
 
@@ -170,10 +188,13 @@ Tests to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- *What in C++ runs code automatically when an object goes away?*
-- A move-only handle whose destructor cancels the timer, and which notices if the scheduler is already gone.
-- Keep the scheduler's state in a `shared_ptr`; the handle holds a `weak_ptr` plus the id and does nothing when `lock()` returns null.
+1. *What in C++ runs code automatically when an object goes away?*
+2. A move-only handle whose destructor cancels the timer, and which notices if the scheduler is already gone.
+3. Keep the scheduler's state in a `shared_ptr`; the handle holds a `weak_ptr` plus the id and does nothing when `lock()` returns null.
 
 **Watch for**
 - A copyable handle: two copies cancel the same timer twice.
@@ -198,21 +219,30 @@ Tests to add:
 - Callbacks that capture a `weak_ptr` to their owner (via `enable_shared_from_this`): they check it before running.
 
 **Ask**
-- *Why is the handle's copy constructor deleted?* Ownership of a timer should be unique, so the handle is move-only, like `unique_ptr`.
-- *What does `[[nodiscard]]` buy on `schedule()`?* A warning if the caller drops the handle, which would cancel the timer immediately.
-- *A class stores its `TimerHandle` as a member and captures `this` in the callback. Where should the member go?* Last. Members are destroyed in reverse order, so the handle goes first and the timer is cancelled before the members the callback uses.
-- *What if the scheduler dies before the handle?* With a raw pointer the handle's destructor calls into a dead object; with a `weak_ptr`, `lock()` returns null and it does nothing.
+- **Why is the handle's copy constructor deleted?**<br>Ownership of a timer should be unique, so the handle is move-only, like `unique_ptr`.
+- **What does `[[nodiscard]]` buy on `schedule()`?**<br>A warning if the caller drops the handle, which would cancel the timer immediately.
+- **A class stores its `TimerHandle` as a member and captures `this` in the callback. Where should the member go?**<br>Last. Members are destroyed in reverse order, so the handle goes first and the timer is cancelled before the members the callback uses.
+- **What if the scheduler dies before the handle?**<br>With a raw pointer the handle's destructor calls into a dead object; with a `weak_ptr`, `lock()` returns null and it does nothing.
 
-### Extra: a worker thread on a real clock
+</details>
+
+---
+
+## Extra — A worker thread on a real clock
+
+**Send:**
 
 > Run the timers on a real clock, on a background thread.
 
 In the solution.
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- *What should the worker do between timers, and what if a sooner one arrives?*
-- Sleep on a condition variable until the next deadline; `schedule()` notifies so the worker recomputes.
-- Loop: `wait_until` the earliest due time, take due callbacks out under the lock, release it, run them, re-lock.
+1. *What should the worker do between timers, and what if a sooner one arrives?*
+2. Sleep on a condition variable until the next deadline; `schedule()` notifies so the worker recomputes.
+3. Loop: `wait_until` the earliest due time, take due callbacks out under the lock, release it, run them, re-lock.
 
 **Watch for**
 - Holding the lock while running callbacks: a callback that calls `schedule()` deadlocks.
@@ -230,21 +260,30 @@ In the solution.
   ```
 
 **Ask**
-- *The worker sleeps until 10:00 and someone schedules a timer for 09:59?* Nothing happens unless `schedule()` notifies the condition variable so the worker recomputes its deadline.
-- *Why loop instead of trusting the wake-up?* Spurious wake-ups, and the earliest timer may have been cancelled meanwhile.
-- *A callback throws?* It leaves the thread function and `std::terminate` kills the program: catch around each callback.
-- *Clean shutdown?* Set a stop flag under the lock, notify, join; decide whether pending timers run or are dropped.
+- **The worker sleeps until 10:00 and someone schedules a timer for 09:59?**<br>Nothing happens unless `schedule()` notifies the condition variable so the worker recomputes its deadline.
+- **Why loop instead of trusting the wake-up?**<br>Spurious wake-ups, and the earliest timer may have been cancelled meanwhile.
+- **A callback throws?**<br>It leaves the thread function and `std::terminate` kills the program: catch around each callback.
+- **Clean shutdown?**<br>Set a stop flag under the lock, notify, join; decide whether pending timers run or are dropped.
 
-### Extra: callbacks that take parameters
+</details>
+
+---
+
+## Extra — Callbacks that take parameters
+
+**Send:**
 
 > Let `schedule` take any callable and its arguments: `schedule(t, f, a, b)` later calls `f(a, b)`.
 
 Tested in [`extra_args.cpp`](extra_args.cpp).
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- *Where do `a` and `b` live between `schedule` and the call?*
-- Capture the callable and its arguments in a lambda, and store that lambda as the task.
-- A variadic template that captures with `std::forward` and calls `std::invoke(std::move(f), std::move(args)...)`.
+1. *Where do `a` and `b` live between `schedule` and the call?*
+2. Capture the callable and its arguments in a lambda, and store that lambda as the task.
+3. A variadic template that captures with `std::forward` and calls `std::invoke(std::move(f), std::move(args)...)`.
 
 **Watch for**
 - Storing tasks as `std::function`: move-only arguments like `std::unique_ptr` won't compile; use `std::move_only_function<void()>` (C++23).
@@ -253,8 +292,8 @@ Tested in [`extra_args.cpp`](extra_args.cpp).
   ```
 - `std::move` instead of `std::forward`, which steals from the caller's named variables.
   ```cpp
-  return add(due, [f = std::move(f),
-                   ... args = std::move(args)](Time) mutable {  // ✗ empties caller's lvalues
+  // ✗ empties caller's lvalues
+  return add(due, [f = std::move(f), ... args = std::move(args)](Time) mutable {
     std::invoke(std::move(f), std::move(args)...);
   });
   ```
@@ -265,13 +304,15 @@ Tested in [`extra_args.cpp`](extra_args.cpp).
 - Arguing that callers can already do this with a lambda: keeps the API small.
 
 **Ask**
-- *Why `std::forward` and not `std::move`?* `Args&&` is a forwarding reference: `std::forward` moves only what the caller passed as a temporary; `std::move` would steal the caller's variables.
-- *I pass `std::ref(x)` where `x` is a local. Is that safe?* Only if `x` outlives the timer: the task stores a reference.
-- *Can I schedule a member function?* Yes, via `std::invoke` with an object pointer; same lifetime question for that object.
+- **Why `std::forward` and not `std::move`?**<br>`Args&&` is a forwarding reference: `std::forward` moves only what the caller passed as a temporary; `std::move` would steal the caller's variables.
+- **I pass `std::ref(x)` where `x` is a local. Is that safe?**<br>Only if `x` outlives the timer: the task stores a reference.
+- **Can I schedule a member function?**<br>Yes, via `std::invoke` with an object pointer; same lifetime question for that object.
+
+</details>
 
 ---
 
-## 3. Solution
+## Solution
 
 [`solution.cpp`](solution.cpp): one class per step (`SchedulerA`, `SchedulerB`, `SchedulerC` with `TimerHandle`) plus the worker-thread extra (`ThreadedScheduler`), all tested in its `main()`.
 

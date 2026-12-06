@@ -68,8 +68,8 @@ class SchedulerB {
   }
   void run_due(Time now) {
     while (!q_.empty() && q_.begin()->first.first <= now) {
-      auto node =
-          q_.extract(q_.begin());  // remove BEFORE calling: the callback may cancel or schedule
+      // remove BEFORE calling: the callback may cancel or schedule
+      auto node = q_.extract(q_.begin());
       due_.erase(node.key().second);
       node.mapped()();
     }

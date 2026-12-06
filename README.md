@@ -4,7 +4,7 @@ Small, staged C++ exercises. Each folder has the same three files:
 
 | File | What it is |
 | --- | --- |
-| `README.md` | **Read this first.** 1. what to send, with the starter code. 2. the follow-up steps to send one at a time. Every step has its tests, then **If stuck** hints, **Watch for**, **Other solutions that are fine** and questions to **Ask**. 3. the solution in brief. |
+| `README.md` | **Read this first.** One `## Step` section per step: the prompt to **send**, then the code (the starter file for step 1, tests to paste in after that). Under each step, a folded **Helping** section: hints in order, what to watch for (with small examples), other solutions that are fine, questions to ask. |
 | `starter.cpp` | The file to hand out: code on top, tests in `main()` below. Fails until step 1 is done. |
 | `solution.cpp` | Worked solution, one class or function per step, all tested in its `main()`. |
 

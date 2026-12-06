@@ -9,13 +9,17 @@ Design: undo/redo stacks, merging typing, choosing a representation, capping his
 | 3 | Representing edits; a memory cap on history | 15–22 |
 | Extra | Grouping many edits into one undo; two people editing at once | spare time |
 
+Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+
 ---
 
-## 1. Send this
+## Step 1 — `undo()` and `redo()` (0–8 min)
+
+**Send:**
 
 > A text editor supports `insert(pos, text)` and `erase(pos, length)`. Add `undo()` and `redo()`. Make the test in `main()` pass, and add tests as you go.
 
-Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+**Starter file** (send with the prompt):
 
 ```cpp
 #include <cassert>
@@ -43,10 +47,13 @@ int main() {
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- What would you need to remember about an edit to reverse it later?
-- Keep past edits in a list; undo takes the newest. Where does it go so redo can find it?
-- Two stacks of edits; an erase must save the text it removed, so undo can insert it back.
+1. What would you need to remember about an edit to reverse it later?
+2. Keep past edits in a list; undo takes the newest. Where does it go so redo can find it?
+3. Two stacks of edits; an erase must save the text it removed, so undo can insert it back.
 
 **Watch for**
 - An erase that doesn't record the erased text, so it can't be undone.
@@ -73,13 +80,15 @@ int main() {
 - Command pattern with execute and undo methods: the same two stacks, each edit reversing itself.
 
 **Ask**
-- *Why does a new edit clear the redo stack?* Redo entries were recorded against a text that no longer exists; re-applying them after a different edit would put text in the wrong place. (Some editors keep an undo tree instead of discarding the branch.)
+- **Why does a new edit clear the redo stack?**<br>Redo entries were recorded against a text that no longer exists; re-applying them after a different edit would put text in the wrong place. (Some editors keep an undo tree instead of discarding the branch.)
+
+</details>
 
 ---
 
-## 2. Then send these, one at a time
+## Step 2 — One undo step per word (8–15 min)
 
-### Step 2: one undo step per word
+**Send:**
 
 > Undoing letter by letter is annoying. Make one undo remove a whole word.
 
@@ -112,10 +121,13 @@ Test to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- When should a new letter join the previous undo step instead of starting its own?
-- Look at the newest undo entry: if it's an insert ending exactly where this one starts, extend it.
-- Keep a flag for whether that step is still open; a space, an erase, undo or redo closes it.
+1. When should a new letter join the previous undo step instead of starting its own?
+2. Look at the newest undo entry: if it's an insert ending exactly where this one starts, extend it.
+3. Keep a flag for whether that step is still open; a space, an erase, undo or redo closes it.
 
 **Watch for**
 - Merging without a clear, stated rule for when a merge ends.
@@ -132,9 +144,15 @@ Test to add:
   ```
 
 **Ask**
-- *What should end a merge?* A design choice to state: a space or punctuation, moving the cursor (an insert that isn't right after the last one), a pause in typing (a timestamp on the step), or any other kind of edit. Real editors combine several.
+- **What should end a merge?**<br>A design choice to state: a space or punctuation, moving the cursor (an insert that isn't right after the last one), a pause in typing (a timestamp on the step), or any other kind of edit. Real editors combine several.
 
-### Step 3: representing edits, and a memory cap
+</details>
+
+---
+
+## Step 3 — Representing edits, and a memory cap (15–22 min)
+
+**Send:**
 
 > The history uses too much memory. Cap it. And how are you representing an edit: would you choose differently?
 
@@ -155,10 +173,13 @@ Test to add:
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- When history is full, which step is least worth keeping?
-- Drop the oldest; which container removes from the front cheaply?
-- There are exactly two kinds of edit: which C++ type holds one of a fixed set, so undo and redo can share one apply?
+1. When history is full, which step is least worth keeping?
+2. Drop the oldest; which container removes from the front cheaply?
+3. There are exactly two kinds of edit: which C++ type holds one of a fixed set, so undo and redo can share one apply?
 
 **Watch for**
 - Storing the whole text per edit without seeing the cost.
@@ -172,26 +193,37 @@ Test to add:
 - Cap by bytes rather than steps: fairer when some edits are huge (pasting a 50 MB file); needs a running byte count.
 
 **Ask**
-- *Variant or inheritance: which would you choose here?* The set of edit kinds is small and fixed, so a variant is simpler and avoids an allocation per keystroke. If plugins needed to add their own edit types, inheritance would be the better fit.
+- **Variant or inheritance: which would you choose here?**<br>The set of edit kinds is small and fixed, so a variant is simpler and avoids an allocation per keystroke. If plugins needed to add their own edit types, inheritance would be the better fit.
 
-### Extra: grouping edits, and two people editing at once
+</details>
+
+---
+
+## Extra — Grouping edits, and two people editing at once
+
+**Send:**
 
 > Group a find-and-replace of 500 matches into one undo. Then: two people edit the same document at once. Does undo still work?
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- What if one undo step could hold several edits?
-- `begin_group()` and `end_group()` that collect the edits in between.
-- Those edits become one compound step, reverted newest first.
+1. What if one undo step could hold several edits?
+2. `begin_group()` and `end_group()` that collect the edits in between.
+3. Those edits become one compound step, reverted newest first.
 
 **Watch for**
 - Writing code for the two-people question: it's discussion only.
 
 **Ask**
-- *Two people edit the same document at once. Does undo still work?* Not as written: positions shift under each other's edits. Collaborative editors transform positions (operational transformation) or use CRDTs.
+- **Two people edit the same document at once. Does undo still work?**<br>Not as written: positions shift under each other's edits. Collaborative editors transform positions (operational transformation) or use CRDTs.
+
+</details>
 
 ---
 
-## 3. Solution
+## Solution
 
 [`solution.cpp`](solution.cpp): `EditorA` for step 1, and `Editor` for steps 2 and 3, all tested in its `main()`.
 

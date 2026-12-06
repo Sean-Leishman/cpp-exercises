@@ -9,13 +9,17 @@ Ownership and concurrency: `shared_ptr`, `weak_ptr`, loading each key once. Abou
 | 3 | Many threads call `get()` at once; still load each key once | 15–25 |
 | Extra | An LRU; caching failures; a loader that calls `get()` on its own key | spare time |
 
+Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+
 ---
 
-## 1. Send this
+## Step 1 — Load each key once and share it (0–8 min)
+
+**Send:**
 
 > Loading an object is expensive: think of parsing a file's metadata. Many parts of the program ask for the same key and only read the result. Write `get(key, loader)` that loads each key once and gives everyone the same object. Make the test in `main()` pass, and add tests as you go.
 
-Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
+**Starter file** (send with the prompt):
 
 ```cpp
 #include <cassert>
@@ -45,10 +49,13 @@ int main() {
 
 What `get()` returns is their call. Once it works, have them fill in the TODO in the test; their check shows the choice, and the first question under **Ask** is the follow-up.
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- What does the second `get("x")` need to find that the first call left behind?
-- Keep each loaded object, keyed by `key`, and hand out pointers to it.
-- A map from key to `shared_ptr<const V>`: return the stored pointer on a hit, load and store on a miss.
+1. What does the second `get("x")` need to find that the first call left behind?
+2. Keep each loaded object, keyed by `key`, and hand out pointers to it.
+3. A map from key to `shared_ptr<const V>`: return the stored pointer on a hit, load and store on a miss.
 
 **Watch for**
 - Returning a reference into the map: fine for this step, but it dangles once entries can be removed, which step 2 needs.
@@ -66,14 +73,16 @@ What `get()` returns is their call. Once it works, have them fill in the TODO in
   ```
 
 **Ask**
-- *Why return `shared_ptr<const V>` rather than a `V` or a `V&`?* `V` copies the expensive object every time; `V&` dangles if the cache removes the entry. `shared_ptr` shares one object and keeps it alive while anyone uses it, and `const` lets several threads read it at once without a data race.
-- *What's wrong with this cache after a day of running?* Nothing is ever freed: memory only grows.
+- **Why return `shared_ptr<const V>` rather than a `V` or a `V&`?**<br>`V` copies the expensive object every time; `V&` dangles if the cache removes the entry. `shared_ptr` shares one object and keeps it alive while anyone uses it, and `const` lets several threads read it at once without a data race.
+- **What's wrong with this cache after a day of running?**<br>Nothing is ever freed: memory only grows.
+
+</details>
 
 ---
 
-## 2. Then send these, one at a time
+## Step 2 — Free what nobody uses (8–15 min)
 
-### Step 2: free what nobody uses
+**Send:**
 
 > The cache shouldn't keep objects alive by itself. When nobody holds an object any more, it should go.
 
@@ -97,10 +106,13 @@ Test to add (uses `loads` and `load` from the top of `main()`):
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- Which smart pointer lets you find an object without keeping it alive?
-- Store `weak_ptr` in the map and `lock()` it on a hit.
-- If `lock()` gives null, erase the stale entry and load again.
+1. Which smart pointer lets you find an object without keeping it alive?
+2. Store `weak_ptr` in the map and `lock()` it on a hit.
+3. If `lock()` gives null, erase the stale entry and load again.
 
 **Watch for**
 - Expired entries pile up for keys nobody asks for again.
@@ -111,11 +123,17 @@ Test to add (uses `loads` and `load` from the top of `main()`):
 - Custom deleter that erases the entry: no stale entries, but runs on whichever thread drops the last reference, needs the cache's lock, and must cope with the cache already being gone.
 
 **Ask**
-- *Expired entries stay in the map until someone asks for that key again. Does that matter?* For many keys never asked for again, yes: the map fills with dead entries. Clean up on lookup, with a periodic sweep, or with a deleter that erases the entry.
-- *The objects were made with `make_shared`. When is their memory actually freed?* Object and control block share one allocation: the object dies with the last `shared_ptr`, but the memory goes only with the last `weak_ptr`, and the cache holds one until the entry is erased.
-- *When would you choose LRU instead?* When the same keys come back after short gaps with nobody holding them in between, so freeing immediately means loading again and again.
+- **Expired entries stay in the map until someone asks for that key again. Does that matter?**<br>For many keys never asked for again, yes: the map fills with dead entries. Clean up on lookup, with a periodic sweep, or with a deleter that erases the entry.
+- **The objects were made with `make_shared`. When is their memory actually freed?**<br>Object and control block share one allocation: the object dies with the last `shared_ptr`, but the memory goes only with the last `weak_ptr`, and the cache holds one until the entry is erased.
+- **When would you choose LRU instead?**<br>When the same keys come back after short gaps with nobody holding them in between, so freeing immediately means loading again and again.
 
-### Step 3: many threads, load once
+</details>
+
+---
+
+## Step 3 — Many threads, load once (15–25 min)
+
+**Send:**
 
 > Now many threads call `get()` at once. Two threads asking for the same missing key should cause one load, not two.
 
@@ -176,10 +194,13 @@ Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step
 }
 ```
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- While one thread loads a key, what should a second thread that misses the same key do?
-- Leave a "loading" marker that others can wait on, and do the load without holding the lock.
-- Put a `shared_future` in a second map; the loader fulfils its `promise`, waiters copy the future, unlock and `get()` it.
+1. While one thread loads a key, what should a second thread that misses the same key do?
+2. Leave a "loading" marker that others can wait on, and do the load without holding the lock.
+3. Put a `shared_future` in a second map; the loader fulfils its `promise`, waiters copy the future, unlock and `get()` it.
 
 **Watch for**
 - Holding the lock across the load: correct, but a slow load blocks every key, cached ones included.
@@ -208,16 +229,25 @@ Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step
 
 **Ask**
 - *Why not hold the lock while loading? It's much simpler.* The load is the slow part; holding the lock makes every thread wait, even for cached keys.
-- *What if the load throws?* Set the exception on the promise so every waiter rethrows it, and remove the marker so the next call retries instead of waiting on a failed load forever.
+- **What if the load throws?**<br>Set the exception on the promise so every waiter rethrows it, and remove the marker so the next call retries instead of waiting on a failed load forever.
 
-### Extra: if there's time
+</details>
+
+---
+
+## Extra — If there's time
+
+**Send:**
 
 > Pick one: replace the weak map with an LRU of strong references; decide whether a failed load should be cached; or make the loader for key X call `get(X)` itself and see what happens.
 
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
 **If stuck** (smallest nudge first)
-- LRU: which operations must be O(1)? Lookup, move-to-front, evict the oldest.
-- LRU: one structure keeps recency order, another finds an entry by key.
-- LRU: a `std::list` in recency order plus an `unordered_map` from key to list iterator.
+1. LRU: which operations must be O(1)? Lookup, move-to-front, evict the oldest.
+2. LRU: one structure keeps recency order, another finds an entry by key.
+3. LRU: a `std::list` in recency order plus an `unordered_map` from key to list iterator.
 
 **Watch for**
 - A loader that calls `get()` on its own key waits on its own future forever: a deadlock.
@@ -228,12 +258,14 @@ Tests to add (uses `load` from the top of `main()`; keep `entries()` so the step
   ```
 
 **Ask**
-- *Should a failure be cached?* Sometimes: caching "this key doesn't exist" briefly (a negative cache) stops a flood of retries for a missing file.
-- *How would you detect a loader calling `get()` on its own key?* Store the loading thread's id with the marker and check it before waiting.
+- **Should a failure be cached?**<br>Sometimes: caching "this key doesn't exist" briefly (a negative cache) stops a flood of retries for a missing file.
+- **How would you detect a loader calling `get()` on its own key?**<br>Store the loading thread's id with the marker and check it before waiting.
+
+</details>
 
 ---
 
-## 3. Solution
+## Solution
 
 [`solution.cpp`](solution.cpp): one class per step (`CacheA`, `CacheB`, `ConcurrentCache`), templated on key and value, all tested in its `main()`.
 

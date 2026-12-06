@@ -22,6 +22,17 @@ Small, staged C++ exercises. Each folder has the same three files:
 | [write-all-read-full](write-all-read-full) | Short writes, `EINTR`, RAII files, durable file replacement | 15–20 min |
 | [undo-redo](undo-redo) | Reversible operations, merging edits, bounded history | 20–25 min |
 
+### Short exercises (5–10 minutes)
+
+| Exercise | Focus | Time |
+| --- | --- | --- |
+| [counter](counter) | Static members, object lifetimes, one count per type | 10 min |
+| [scope-guard](scope-guard) | RAII beyond memory, move-only types, `noexcept` destructors | 10 min |
+| [unique-fd](unique-fd) | The rule of five: a move-only file descriptor | 10 min |
+| [type-id](type-id) | A small number per type, assigned on first use | 5 min |
+| [singleton](singleton) | Thread-safe first use, static initialisation order | 5–10 min |
+| [shared-ptr](shared-ptr) | Reference counting, copy and move, atomic counts | 10 min |
+
 ## Build
 
 ```sh

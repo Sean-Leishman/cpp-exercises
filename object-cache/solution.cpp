@@ -177,13 +177,12 @@ int main() {
         return "data:" + k;
       };
       std::vector<decltype(c.get("x", slow))> got(8);
-      std::vector<std::thread> ts;
-      for (int i = 0; i < 8; ++i) {
-        ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
-      }
-      for (auto& t : ts) {
-        t.join();
-      }
+      {
+        std::vector<std::jthread> ts;
+        for (int i = 0; i < 8; ++i) {
+          ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
+        }
+      }  // all joined
       assert(n == 1 && "get() should run the loader once for concurrent callers of a key");
       for (auto& g : got) {
         assert(&*g == &*got[0] && "get() should hand every concurrent caller the same object");
@@ -212,27 +211,24 @@ int main() {
       assert(&*again == &*y && waited < std::chrono::milliseconds(150) &&
              "get() of a cached key should not wait for another key's load");
 
-      std::vector<std::thread> ts;
-      std::atomic<int> attempts{0};
-      auto failing = [&](const std::string&) -> std::string {
-        ++attempts;
+      // a failed load reaches every waiting caller, and the next get() retries
+      std::atomic<int> errors{0};
+      auto failing = [](const std::string&) -> std::string {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         throw std::runtime_error("disk error");
       };
-      std::atomic<int> errors{0};
-      ts.clear();
-      for (int i = 0; i < 4; ++i) {
-        ts.emplace_back([&] {
-          try {
-            c.get("bad", failing);
-          } catch (const std::runtime_error&) {
-            ++errors;
-          }
-        });
-      }
-      for (auto& t : ts) {
-        t.join();
-      }
+      {
+        std::vector<std::jthread> ts;
+        for (int i = 0; i < 4; ++i) {
+          ts.emplace_back([&] {
+            try {
+              c.get("bad", failing);
+            } catch (const std::runtime_error&) {
+              ++errors;
+            }
+          });
+        }
+      }  // all joined
       assert(errors == 4 && "get() should rethrow the loader's error to every waiting caller");
       assert(*c.get("bad", load) == "data:bad" &&
              "get() should retry the load after a failed attempt");

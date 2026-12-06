@@ -66,6 +66,17 @@ void AppendRecord(std::string& log, std::string_view payload) {
 }
 // ------------------------------------------------------------------------------
 
+// ---- test helpers ----
+// A log of four records: "put AAPL 189.5", "", 5000 x 'x', "del MSFT".
+std::string FourRecordLog() {
+  std::string log;
+  AppendRecord(log, "put AAPL 189.5");
+  AppendRecord(log, "");
+  AppendRecord(log, std::string(5000, 'x'));
+  AppendRecord(log, "del MSFT");
+  return log;
+}
+
 // TODO: write Parse(log): return every record's payload, in order.
 
 int main() {
@@ -122,7 +133,7 @@ int main() {
 
 Expected shape: `std::optional<std::vector<std::string>> Parse(std::string_view log)`, `nullopt` if the buffer isn't a whole number of valid-length records.
 
-Replace the step 1 test with this one. It runs the step 1 check through the `optional`, then adds an empty record, a 5000-byte one, a truncated log and a length of 4 GB:
+Replace the step 1 test with this one. It runs the step 1 check through the `optional`, then adds an empty record, a 5000-byte one (both in `FourRecordLog()`, from the starter's test helpers), a truncated log and a length of 4 GB:
 
 ```cpp
 // TEST 1b: bad input
@@ -134,12 +145,7 @@ Replace the step 1 test with this one. It runs the step 1 check through the `opt
   assert(recs && recs->size() == 2 && (*recs)[0] == "put AAPL 189.5" &&
          (*recs)[1] == "del MSFT" && "Parse() should return both records in order");
 
-  std::string log;
-  AppendRecord(log, "put AAPL 189.5");
-  AppendRecord(log, "");
-  AppendRecord(log, std::string(5000, 'x'));
-  AppendRecord(log, "del MSFT");
-
+  std::string log = FourRecordLog();
   auto a = Parse(log);
   assert(a && a->size() == 4 && (*a)[0] == "put AAPL 189.5" && (*a)[1].empty() &&
          "Parse() should return all 4 records, including the empty one");
@@ -227,11 +233,7 @@ Tests to add:
 ```cpp
 // TEST 3: the power failed mid-write
 {
-  std::string log;
-  AppendRecord(log, "put AAPL 189.5");
-  AppendRecord(log, "");
-  AppendRecord(log, std::string(5000, 'x'));
-  AppendRecord(log, "del MSFT");
+  std::string log = FourRecordLog();
   constexpr size_t kHeader = 8;
 
   // Clean
@@ -315,11 +317,7 @@ Test to add:
 
 // TEST EXTRA: a large file in chunks
 {
-  std::string log;
-  AppendRecord(log, "put AAPL 189.5");
-  AppendRecord(log, "");
-  AppendRecord(log, std::string(5000, 'x'));
-  AppendRecord(log, "del MSFT");
+  std::string log = FourRecordLog();
   size_t last_start = log.size() - (8 + 8);  // last record: 8-byte header + "del MSFT"
 
   // File read in small chunks, records spanning chunk boundaries, torn tail

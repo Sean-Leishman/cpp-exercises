@@ -144,7 +144,7 @@ Test to add (uses `loads` and `load` from the top of `main()`):
 
 > Now many threads call `get()` at once. Make it safe, and two threads asking for the same missing key should still cause one load, not two. Keep it simple.
 
-Test to add (uses `load` from the top of `main()`):
+Test to add:
 
 ```cpp
 #include <atomic>
@@ -162,13 +162,12 @@ Test to add (uses `load` from the top of `main()`):
     return "data:" + k;
   };
   std::vector<decltype(c.get("x", slow))> got(8);
-  std::vector<std::thread> ts;
-  for (int i = 0; i < 8; ++i) {
-    ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
-  }
-  for (auto& t : ts) {
-    t.join();
-  }
+  {
+    std::vector<std::jthread> ts;
+    for (int i = 0; i < 8; ++i) {
+      ts.emplace_back([&, i] { got[i] = c.get("x", slow); });
+    }
+  }  // all joined
   assert(n == 1 && "get() should run the loader once for concurrent callers of a key");
   for (auto& g : got) {
     assert(&*g == &*got[0] && "get() should hand every concurrent caller the same object");
@@ -223,19 +222,47 @@ Test to add (uses `load` from the top of `main()`):
 ```cpp
 #include <stdexcept>
 
+// TEST EXTRA: don't block other keys while one is loading
 {
-  loads = 0;
   Cache c;
+  auto y = c.get("y", load);
+  auto very_slow = [&](const std::string& k) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    return "data:" + k;
+  };
+  std::thread loader([&] { c.get("x", very_slow); });
+  // give the slow load time to start
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  auto start = std::chrono::steady_clock::now();
+  auto again = c.get("y", load);
+  auto waited = std::chrono::steady_clock::now() - start;
+  loader.join();
+  assert(&*again == &*y && waited < std::chrono::milliseconds(150) &&
+         "get() of a cached key should not wait for another key's load");
+
+  // a failed load reaches every waiting caller, and the next get() retries
+  std::atomic<int> errors{0};
+  auto failing = [](const std::string&) -> std::string {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    throw std::runtime_error("disk error");
+  };
   {
-    auto a = c.get("x", load);
-    auto b = c.get("x", load);
-    assert(&*a == &*b && loads == 1 &&
-           "get() should share one object while a caller still holds it");
-  }
-  auto again = c.get("x", load);  // everyone let go: loaded again
-  assert(loads == 2 && *again == "data:x" && c.entries() == 1 &&
-         "get() should reload once every holder has released the object");
+    std::vector<std::jthread> ts;
+    for (int i = 0; i < 4; ++i) {
+      ts.emplace_back([&] {
+        try {
+          c.get("bad", failing);
+        } catch (const std::runtime_error&) {
+          ++errors;
+        }
+      });
+    }
+  }  // all joined
+  assert(errors == 4 && "get() should rethrow the loader's error to every waiting caller");
+  assert(*c.get("bad", load) == "data:bad" &&
+         "get() should retry the load after a failed attempt");
 }
+// END TEST EXTRA
 ```
 
 <details>

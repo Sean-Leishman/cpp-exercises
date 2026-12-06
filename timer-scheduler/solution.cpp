@@ -256,29 +256,26 @@ int main() {
     // TEST 3: an RAII handle
     {
       // handle cancels on destruction; release() keeps the timer
+      Scheduler s;
+      int fired = 0;
       {
-        Scheduler s;
-        int fired = 0;
-        {
-          auto h = s.schedule(1, [&] { ++fired; });
-        }  // handle dropped: cancelled
-        auto keep = s.schedule(1, [&] { ++fired; });
-        auto moved = std::move(keep);  // ownership moves; still one timer
-        s.run_due(1);
-        assert(fired == 1 && "~TimerHandle() should cancel; a moved handle should keep its timer");
-        auto r = s.schedule(2, [&] { ++fired; });
-        r.release();
-        s.run_due(2);
-        assert(fired == 2 && "release() should keep the timer after the handle is gone");
+        auto h = s.schedule(1, [&] { ++fired; });
+      }  // handle dropped: cancelled
+      auto keep = s.schedule(1, [&] { ++fired; });
+      auto moved = std::move(keep);  // ownership moves; still one timer
+      s.run_due(1);
+      assert(fired == 1 && "~TimerHandle() should cancel; a moved handle should keep its timer");
+      auto r = s.schedule(2, [&] { ++fired; });
+      r.release();
+      s.run_due(2);
+      assert(fired == 2 && "release() should keep the timer after the handle is gone");
+
+      // the scheduler can die first: the handle's destructor must still be safe
+      TimerHandle outlives;
+      {
+        Scheduler tmp;
+        outlives = tmp.schedule(1, [] {});
       }
-      // the scheduler can die first
-      {
-        TimerHandle outlives;
-        {
-          Scheduler s;
-          outlives = s.schedule(1, [] {});
-        }  // scheduler destroyed first
-      }  // handle's destructor is still safe
     }
     // END TEST 3
   }

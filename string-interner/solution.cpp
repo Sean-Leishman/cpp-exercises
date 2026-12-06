@@ -154,8 +154,7 @@ template <class I>
 void BasicTest() {
   I in;
   auto a = in.intern("apple"), b = in.intern("banana");
-  std::string s = "apple";
-  assert(in.intern(s) == a && a != b &&
+  assert(in.intern(std::string("apple")) == a && a != b &&
          "intern() should give distinct ids and the same id for a repeat");
   std::vector<decltype(a)> ids;
   for (int i = 0; i < 5000; ++i) {
@@ -198,8 +197,7 @@ int main(int argc, char**) {
     {
       Interner in;
       auto a = in.intern("apple"), b = in.intern("banana");
-      std::string s = "apple";
-      assert(in.intern(s) == a && a != b &&
+      assert(in.intern(std::string("apple")) == a && a != b &&
              "intern() should give distinct ids and the same id for a repeat");
       std::vector<decltype(a)> ids;
       for (int i = 0; i < 5000; ++i) {
@@ -237,18 +235,17 @@ int main(int argc, char**) {
     // TEST EXTRA: many threads, mostly lookups
     {
       Interner in;
-      std::vector<std::thread> ts;
       std::vector<std::vector<decltype(in.intern(""))>> got(4);
-      for (int t = 0; t < 4; ++t) {
-        ts.emplace_back([&, t] {
-          for (int i = 0; i < 2000; ++i) {
-            got[t].push_back(in.intern("s" + std::to_string(i % 500)));
-          }
-        });
-      }
-      for (auto& th : ts) {
-        th.join();
-      }
+      {
+        std::vector<std::jthread> ts;
+        for (int t = 0; t < 4; ++t) {
+          ts.emplace_back([&, t] {
+            for (int i = 0; i < 2000; ++i) {
+              got[t].push_back(in.intern("s" + std::to_string(i % 500)));
+            }
+          });
+        }
+      }  // all joined
       for (int t = 1; t < 4; ++t) {
         assert(got[t] == got[0] && "intern() should give every thread the same ids");
       }

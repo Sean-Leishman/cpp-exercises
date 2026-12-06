@@ -157,50 +157,47 @@ Replace the step 1 and step 2 tests with this one: `subscribe` now returns a `[[
 ```cpp
 // TEST 3: an RAII subscription
 {
-  {
-    // the step 1 test, keeping each Subscription alive
-    EventBus b;
-    std::vector<std::string> got;
-    auto s1 = b.subscribe([&](const std::string& e) { got.push_back("1:" + e); });
-    auto s2 = b.subscribe([&](const std::string& e) { got.push_back("2:" + e); });
-    b.publish("tick");
-    assert((got == std::vector<std::string>{"1:tick", "2:tick"}) &&
-           "publish() should call every handler in subscribe order");
-  }
-  {
-    // the step 2 test, unsubscribing by resetting a Subscription
-    EventBus b;
-    std::vector<std::string> log;
-    EventBus::Subscription self, other;
-    other = b.subscribe([&](const std::string&) { log.push_back("other"); });
-    self = b.subscribe([&](const std::string&) {
-      log.push_back("self");
-      self.reset();
-      other.reset();
-    });
-    auto third = b.subscribe([&](const std::string&) { log.push_back("third"); });
-    b.publish("1");
-    b.publish("2");
-    assert((log == std::vector<std::string>{"other", "self", "third", "third"}) &&
-           "unsubscribing during publish() should be safe and stop later publishes");
-  }
-  {
-    EventBus b;
-    std::vector<std::string> got;
-    {
-      auto s = b.subscribe([&](const std::string& e) { got.push_back(e); });
-      b.publish("a");
-    }  // subscription dropped
-    b.publish("b");
-    assert((got == std::vector<std::string>{"a"}) &&
-           "dropping the Subscription should unsubscribe its handler");
+  // the step 1 test, keeping each Subscription alive
+  EventBus b1;
+  std::vector<std::string> got;
+  auto s1 = b1.subscribe([&](const std::string& e) { got.push_back("1:" + e); });
+  auto s2 = b1.subscribe([&](const std::string& e) { got.push_back("2:" + e); });
+  b1.publish("tick");
+  assert((got == std::vector<std::string>{"1:tick", "2:tick"}) &&
+         "publish() should call every handler in subscribe order");
 
-    EventBus::Subscription outlives;
-    {
-      EventBus tmp;
-      outlives = tmp.subscribe([](const std::string&) {});
-    }
-  }  // bus destroyed first; subscription's destructor is still safe
+  // the step 2 test, unsubscribing by resetting a Subscription
+  EventBus b2;
+  std::vector<std::string> log;
+  EventBus::Subscription self, other;
+  other = b2.subscribe([&](const std::string&) { log.push_back("other"); });
+  self = b2.subscribe([&](const std::string&) {
+    log.push_back("self");
+    self.reset();
+    other.reset();
+  });
+  auto third = b2.subscribe([&](const std::string&) { log.push_back("third"); });
+  b2.publish("1");
+  b2.publish("2");
+  assert((log == std::vector<std::string>{"other", "self", "third", "third"}) &&
+         "unsubscribing during publish() should be safe and stop later publishes");
+
+  EventBus b3;
+  std::vector<std::string> seen;
+  {
+    auto s = b3.subscribe([&](const std::string& e) { seen.push_back(e); });
+    b3.publish("a");
+  }  // subscription dropped
+  b3.publish("b");
+  assert((seen == std::vector<std::string>{"a"}) &&
+         "dropping the Subscription should unsubscribe its handler");
+
+  // the bus can die first: the Subscription's destructor must still be safe
+  EventBus::Subscription outlives;
+  {
+    EventBus tmp;
+    outlives = tmp.subscribe([](const std::string&) {});
+  }
 }
 // END TEST 3
 ```
@@ -248,19 +245,18 @@ Test to add:
   EventBus b;
   std::atomic<long> total{0};
   auto keep = b.subscribe([&](const std::string&) { ++total; });
-  std::vector<std::thread> ts;
-  for (int t = 0; t < 4; ++t) {
-    ts.emplace_back([&] {
-      for (int i = 0; i < 1000; ++i) {
-        b.publish("x");
-        // subscribe and unsubscribe while others publish
-        auto temp = b.subscribe([](const std::string&) {});
-      }
-    });
-  }
-  for (auto& t : ts) {
-    t.join();
-  }
+  {
+    std::vector<std::jthread> ts;
+    for (int t = 0; t < 4; ++t) {
+      ts.emplace_back([&] {
+        for (int i = 0; i < 1000; ++i) {
+          b.publish("x");
+          // subscribe and unsubscribe while others publish
+          auto temp = b.subscribe([](const std::string&) {});
+        }
+      });
+    }
+  }  // all joined
   assert(total == 4000 && "publish() should reach the handler once per call across threads");
 }
 // END TEST EXTRA

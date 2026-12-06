@@ -97,8 +97,7 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
 {
   Interner in;
   auto a = in.intern("apple"), b = in.intern("banana");
-  std::string s = "apple";
-  assert(in.intern(s) == a && a != b &&
+  assert(in.intern(std::string("apple")) == a && a != b &&
          "intern() should give distinct ids and the same id for a repeat");
   std::vector<decltype(a)> ids;
   for (int i = 0; i < 5000; ++i) {
@@ -108,7 +107,8 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
     assert(in.intern("k" + std::to_string(i)) == ids[i] &&
            "intern() should find every string again after growth");
   }
-  assert(in.name(a) == "apple" && in.name(b) == "banana" && in.intern("k4") == in.intern("k4") &&
+  assert(in.name(a) == "apple" && in.name(b) == "banana" &&
+         in.intern("k4") == in.intern("k4") &&
          "name() and intern() should stay stable after growth");
 }
 // END TEST 2
@@ -220,18 +220,17 @@ Test to add:
 // TEST EXTRA: many threads, mostly lookups
 {
   Interner in;
-  std::vector<std::thread> ts;
   std::vector<std::vector<decltype(in.intern(""))>> got(4);
-  for (int t = 0; t < 4; ++t) {
-    ts.emplace_back([&, t] {
-      for (int i = 0; i < 2000; ++i) {
-        got[t].push_back(in.intern("s" + std::to_string(i % 500)));
-      }
-    });
-  }
-  for (auto& th : ts) {
-    th.join();
-  }
+  {
+    std::vector<std::jthread> ts;
+    for (int t = 0; t < 4; ++t) {
+      ts.emplace_back([&, t] {
+        for (int i = 0; i < 2000; ++i) {
+          got[t].push_back(in.intern("s" + std::to_string(i % 500)));
+        }
+      });
+    }
+  }  // all joined
   for (int t = 1; t < 4; ++t) {
     assert(got[t] == got[0] && "intern() should give every thread the same ids");
   }

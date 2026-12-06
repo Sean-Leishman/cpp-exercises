@@ -94,19 +94,18 @@ int main() {
     // TEST 2: thread-safe
     {
       std::vector<std::vector<Counter>> kept(4);
-      std::vector<std::thread> threads;
-      for (int t = 0; t < 4; ++t) {
-        threads.emplace_back([&kept, t] {
-          for (int i = 0; i < 100000; ++i) {
-            Counter a;
-            Counter b = a;
-          }
-          kept[t].resize(1000);
-        });
-      }
-      for (auto& th : threads) {
-        th.join();
-      }
+      {
+        std::vector<std::jthread> threads;
+        for (auto& k : kept) {
+          threads.emplace_back([&k] {
+            for (int i = 0; i < 100000; ++i) {
+              Counter a;
+              Counter b = a;
+            }
+            k.resize(1000);
+          });
+        }
+      }  // all joined
       assert(Counter::count() == 4000 &&
              "count() should be exact when threads create and destroy objects at once");
       kept.clear();

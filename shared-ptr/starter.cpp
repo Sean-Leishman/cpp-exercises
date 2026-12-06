@@ -20,6 +20,8 @@ struct Tracked {  // counts live objects, so the tests can see when one is delet
 int main() {
   // TEST 1: copying shares ownership
   {
+    SharedPtr<Tracked> empty;
+    assert(!empty.get() && empty.use_count() == 0 && "a default SharedPtr should be empty");
     {
       SharedPtr<Tracked> a(new Tracked(7));
       assert(a.use_count() == 1 && a->v == 7 && (*a).v == 7 &&
@@ -33,8 +35,6 @@ int main() {
              "destroying a copy should not delete the object");
     }
     assert(Tracked::alive == 0 && "the last copy going away should delete the object");
-    SharedPtr<Tracked> empty;
-    assert(!empty.get() && empty.use_count() == 0 && "a default SharedPtr should be empty");
   }
   // END TEST 1
 

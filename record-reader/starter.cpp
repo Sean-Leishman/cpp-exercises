@@ -43,6 +43,17 @@ void AppendRecord(std::string& log, std::string_view payload) {
 }
 // ------------------------------------------------------------------------------
 
+// ---- test helpers ----
+// A log of four records: "put AAPL 189.5", "", 5000 x 'x', "del MSFT".
+std::string FourRecordLog() {
+  std::string log;
+  AppendRecord(log, "put AAPL 189.5");
+  AppendRecord(log, "");
+  AppendRecord(log, std::string(5000, 'x'));
+  AppendRecord(log, "del MSFT");
+  return log;
+}
+
 // TODO: write Parse(log): return every record's payload, in order.
 
 int main() {

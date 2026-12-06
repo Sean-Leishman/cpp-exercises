@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cassert>
 #include <optional>
-#include <tuple>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -156,21 +155,15 @@ int main() {
     auto Join = MergeJoin;  // your Join (step 2); HashJoin is new
     // TEST 3: unsorted inputs, hash join
     {
-      auto Sorted = [](std::vector<Joined> v) {
-        std::sort(v.begin(), v.end(), [](const Joined& a, const Joined& b) {
-          return std::tie(a.key, a.left, a.right) < std::tie(b.key, b.left, b.right);
-        });
-        return v;
-      };
       std::vector<Row> l = {{1, "a"}, {2, "b"}, {2, "c"}, {3, "d"}};
       std::vector<Row> r = {{2, "x"}, {2, "y"}, {2, "z"}, {3, "w"}, {9, "q"}};
       auto mj = Join(l, r);
       std::vector<Row> ls = {{3, "d"}, {2, "c"}, {1, "a"}, {2, "b"}};  // unsorted
       std::vector<Row> rs = {{9, "q"}, {2, "z"}, {3, "w"}, {2, "x"}, {2, "y"}};
-      assert(Sorted(HashJoin(ls, rs)) == Sorted(mj) &&
+      assert(std::ranges::is_permutation(HashJoin(ls, rs), mj) &&
              "HashJoin() should match the merge join result on unsorted inputs");
       // build side chosen by size
-      assert(Sorted(HashJoin(rs, ls)).size() == mj.size() &&
+      assert(HashJoin(rs, ls).size() == mj.size() &&
              "HashJoin() should give the same row count with inputs swapped");
     }
     // END TEST 3

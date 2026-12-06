@@ -154,6 +154,8 @@ int main() {
     using namespace step1;  // your SharedPtr
     // TEST 1: copying shares ownership
     {
+      SharedPtr<Tracked> empty;
+      assert(!empty.get() && empty.use_count() == 0 && "a default SharedPtr should be empty");
       {
         SharedPtr<Tracked> a(new Tracked(7));
         assert(a.use_count() == 1 && a->v == 7 && (*a).v == 7 &&
@@ -167,8 +169,6 @@ int main() {
                "destroying a copy should not delete the object");
       }
       assert(Tracked::alive == 0 && "the last copy going away should delete the object");
-      SharedPtr<Tracked> empty;
-      assert(!empty.get() && empty.use_count() == 0 && "a default SharedPtr should be empty");
     }
     // END TEST 1
   }
@@ -201,18 +201,17 @@ int main() {
     {
       {
         SharedPtr<Tracked> a(new Tracked(7));
-        std::vector<std::thread> ts;  // copies and destroys from many threads
-        for (int i = 0; i < 8; ++i) {
-          ts.emplace_back([a] {
-            for (int j = 0; j < 10000; ++j) {
-              SharedPtr<Tracked> t = a;
-              (void)t;
-            }
-          });
-        }
-        for (auto& t : ts) {
-          t.join();
-        }
+        // 8 threads copy and destroy a at the same time
+        {
+          std::vector<std::jthread> ts;
+          for (int i = 0; i < 8; ++i) {
+            ts.emplace_back([a] {
+              for (int j = 0; j < 10000; ++j) {
+                SharedPtr<Tracked> t = a;
+              }
+            });
+          }
+        }  // all joined
         assert(a.use_count() == 1 && Tracked::alive == 1 &&
                "copies made and destroyed on other threads should leave the count exact");
       }

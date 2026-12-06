@@ -206,22 +206,18 @@ Test to add:
 // TEST EXTRA: many threads
 {
   ShardedLimiter l(1000, 100);
-  std::vector<std::thread> ts;
   std::vector<int> allowed(4);
-  for (int t = 0; t < 4; ++t) {
-    ts.emplace_back([&, t] {
-      for (int i = 0; i < 1000; ++i) {
-        allowed[t] += l.allow("shared", 0) + l.allow("c" + std::to_string(t), 0);
-      }
-    });
-  }
-  for (auto& th : ts) {
-    th.join();
-  }
-  int total = 0;
-  for (int a : allowed) {
-    total += a;
-  }
+  {
+    std::vector<std::jthread> ts;
+    for (int t = 0; t < 4; ++t) {
+      ts.emplace_back([&, t] {
+        for (int i = 0; i < 1000; ++i) {
+          allowed[t] += l.allow("shared", 0) + l.allow("c" + std::to_string(t), 0);
+        }
+      });
+    }
+  }  // all joined
+  int total = allowed[0] + allowed[1] + allowed[2] + allowed[3];
   // "shared" gives 100 in total; each thread's own client gives 100.
   assert(total == 100 + 4 * 100 &&
          "allow() should grant each key exactly its limit across threads");

@@ -92,23 +92,22 @@ Test to add:
 {
   struct Bid {};
   struct Ask {};
-  // 8 threads ask for two new types at the same time
+  // 8 threads ask for two new types at the same time, half of them in each order
   std::vector<std::size_t> bid(8), ask(8);
-  std::vector<std::thread> ts;
-  for (int i = 0; i < 8; ++i) {
-    ts.emplace_back([&, i] {
-      if (i % 2 == 0) {
-        bid[i] = TypeId<Bid>();
-        ask[i] = TypeId<Ask>();
-      } else {
-        ask[i] = TypeId<Ask>();
-        bid[i] = TypeId<Bid>();
-      }
-    });
-  }
-  for (auto& t : ts) {
-    t.join();
-  }
+  {
+    std::vector<std::jthread> ts;
+    for (int i = 0; i < 8; ++i) {
+      ts.emplace_back([&, i] {
+        if (i % 2 == 0) {
+          bid[i] = TypeId<Bid>();
+          ask[i] = TypeId<Ask>();
+        } else {
+          ask[i] = TypeId<Ask>();
+          bid[i] = TypeId<Bid>();
+        }
+      });
+    }
+  }  // all joined
   for (int i = 0; i < 8; ++i) {
     assert(bid[i] == bid[0] && ask[i] == ask[0] &&
            "every thread should get the same number for a type");

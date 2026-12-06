@@ -178,11 +178,8 @@ int main() {
   // TEST 2: one undo step per word
   {
     Editor ed;
-    for (char c : std::string("hello")) {
-      ed.insert(ed.text().size(), std::string(1, c));  // typing
-    }
-    ed.insert(ed.text().size(), " ");
-    for (char c : std::string("you")) {
+    // type one letter at a time
+    for (char c : std::string("hello you")) {
       ed.insert(ed.text().size(), std::string(1, c));
     }
     // three steps: "hello", " ", "you"

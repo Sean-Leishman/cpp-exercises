@@ -100,11 +100,10 @@ Test to add:
   {
     ScopeGuard a([&] { ++n; });
     ScopeGuard b = std::move(a);
+    static_assert(!std::is_copy_constructible_v<decltype(a)> &&
+                  "copying a guard should not compile: the action would run twice");
   }
   assert(n == 1 && "a moved-from guard should not run the action");
-  auto action = [&] { ++n; };
-  static_assert(!std::is_copy_constructible_v<ScopeGuard<decltype(action)>> &&
-                "copying a guard should not compile: the action would run twice");
 }
 // END TEST 2
 ```
@@ -160,13 +159,13 @@ Test to add:
   }
   assert(rollbacks == 1 && "ScopeFail should run when an exception leaves the scope");
   struct Cleanup {
-    int* rollbacks;
+    int& rollbacks;
     ~Cleanup() {
-      ScopeFail f([this] { ++*rollbacks; });  // this scope ends normally
+      ScopeFail f([this] { ++rollbacks; });  // this scope ends normally
     }
   };
   try {
-    Cleanup c{&rollbacks};
+    Cleanup c{rollbacks};
     throw std::runtime_error("write failed");
   } catch (const std::runtime_error&) {
   }

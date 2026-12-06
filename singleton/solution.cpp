@@ -59,8 +59,8 @@ int main() {
       Registry& b = Registry::instance();
       assert(&a == &b && constructed == 1 &&
              "instance() should build one Registry and return it every time");
-      static_assert(!std::is_copy_constructible_v<Registry> && !std::is_copy_assignable_v<Registry>,
-                    "a Registry should not be copyable");
+      static_assert(!std::is_copy_constructible_v<Registry>, "a Registry should not be copyable");
+      static_assert(!std::is_copy_assignable_v<Registry>, "a Registry should not be copyable");
       static_assert(!std::is_default_constructible_v<Registry>,
                     "only instance() should create a Registry");
     }
@@ -74,20 +74,19 @@ int main() {
              "the Registry should not be built before instance() is first called");
       // 16 threads make the first call at the same time
       std::vector<Registry*> seen(16);
-      std::vector<std::thread> ts;
-      for (int i = 0; i < 16; ++i) {
-        ts.emplace_back([&seen, i] { seen[i] = &Registry::instance(); });
-      }
-      for (auto& t : ts) {
-        t.join();
-      }
+      {
+        std::vector<std::jthread> ts;
+        for (int i = 0; i < 16; ++i) {
+          ts.emplace_back([&seen, i] { seen[i] = &Registry::instance(); });
+        }
+      }  // all joined
       for (auto* p : seen) {
         assert(p == seen[0] && "every thread should get the same Registry");
       }
       assert(constructed == 1 &&
              "instance() should build one Registry even when many threads call it at once");
-      static_assert(!std::is_copy_constructible_v<Registry> && !std::is_copy_assignable_v<Registry>,
-                    "a Registry should not be copyable");
+      static_assert(!std::is_copy_constructible_v<Registry>, "a Registry should not be copyable");
+      static_assert(!std::is_copy_assignable_v<Registry>, "a Registry should not be copyable");
       static_assert(!std::is_default_constructible_v<Registry>,
                     "only instance() should create a Registry");
     }

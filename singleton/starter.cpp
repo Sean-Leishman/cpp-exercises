@@ -18,8 +18,8 @@ int main() {
     Registry& b = Registry::instance();
     assert(&a == &b && constructed == 1 &&
            "instance() should build one Registry and return it every time");
-    static_assert(!std::is_copy_constructible_v<Registry> && !std::is_copy_assignable_v<Registry>,
-                  "a Registry should not be copyable");
+    static_assert(!std::is_copy_constructible_v<Registry>, "a Registry should not be copyable");
+    static_assert(!std::is_copy_assignable_v<Registry>, "a Registry should not be copyable");
     static_assert(!std::is_default_constructible_v<Registry>,
                   "only instance() should create a Registry");
   }

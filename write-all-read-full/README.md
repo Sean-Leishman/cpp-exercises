@@ -104,6 +104,7 @@ Tests to add:
 #include <algorithm>
 #include <cstring>
 
+// TEST 2: retry interruptions, report errors; ReadFull
 {  // a fake write that writes at most 3 bytes and is interrupted every other call
   std::string sink;
   int call = 0;
@@ -124,12 +125,11 @@ Tests to add:
   };
   assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device &&
          "WriteAll() should report a failed write's errno");
-  std::string src = "0123456789";
-  size_t pos = 0;
+  std::string_view src = "0123456789";
   ReadFn trickle = [&](int, void* p, size_t n) -> ssize_t {  // returns 4 bytes at a time
-    size_t k = std::min({n, size_t(4), src.size() - pos});
-    std::memcpy(p, src.data() + pos, k);
-    pos += k;
+    size_t k = std::min({n, size_t(4), src.size()});
+    std::memcpy(p, src.data(), k);
+    src.remove_prefix(k);
     return static_cast<ssize_t>(k);
   };
   std::string got;
@@ -138,6 +138,7 @@ Tests to add:
   assert(!ReadFull(-1, got, 8, trickle) && got == "89" &&
          "ReadFull() should return a short read at end of file, not an error");
 }
+// END TEST 2
 ```
 
 <details>
@@ -206,6 +207,7 @@ Test to add:
 #include <fcntl.h>
 #include <sys/stat.h>
 
+// TEST 3: an RAII file; replace a file durably
 {  // real files
   char dir_template[] = "/tmp/writeall_test_XXXXXX";
   std::string dir = ::mkdtemp(dir_template);
@@ -225,6 +227,7 @@ Test to add:
   ::unlink((dir + "/config").c_str());
   ::rmdir(dir.c_str());
 }
+// END TEST 3
 ```
 
 <details>

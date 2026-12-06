@@ -168,12 +168,11 @@ int main() {
     };
     assert(WriteAll(-1, "x", broken) == std::errc::no_space_on_device &&
            "WriteAll() should report a failed write's errno");
-    std::string src = "0123456789";
-    size_t pos = 0;
+    std::string_view src = "0123456789";
     ReadFn trickle = [&](int, void* p, size_t n) -> ssize_t {  // returns 4 bytes at a time
-      size_t k = std::min({n, size_t(4), src.size() - pos});
-      std::memcpy(p, src.data() + pos, k);
-      pos += k;
+      size_t k = std::min({n, size_t(4), src.size()});
+      std::memcpy(p, src.data(), k);
+      src.remove_prefix(k);
       return static_cast<ssize_t>(k);
     };
     std::string got;

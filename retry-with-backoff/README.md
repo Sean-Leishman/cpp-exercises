@@ -246,16 +246,15 @@ Cancellation from another thread (in the solution). Expected shape: `Result Retr
 // TEST EXTRA: cancellation from another thread
 {
   std::mt19937 rng(1);
-  auto always_busy = []() -> Result { return std::unexpected(Error{true, "busy"}); };
-  std::stop_source src;
+  auto busy = []() -> Result { return std::unexpected(Error{true, "busy"}); };
+  Backoff slow{ms(5000), ms(5000)};
   Result res = 0;
-  std::thread t([&] {
-    res = RetryCancellable(always_busy, Backoff{ms(5000), ms(5000)}, rng, src.get_token());
-  });
-  std::this_thread::sleep_for(ms(50));
   auto start = std::chrono::steady_clock::now();
-  src.request_stop();
-  t.join();
+  {
+    std::jthread t([&](std::stop_token st) { res = RetryCancellable(busy, slow, rng, st); });
+    std::this_thread::sleep_for(ms(50));  // let it reach the 5 s backoff
+    t.request_stop();
+  }  // all joined
   assert(!res && res.error().msg == "cancelled" &&
          "RetryCancellable() should return a cancelled error on stop");
   assert(std::chrono::steady_clock::now() - start < ms(1000) &&

@@ -47,7 +47,16 @@ int main() {
 
 **Watch for**
 - A sleeping thread or timer per limiter to add tokens.
+  ```cpp
+  refill_ = std::thread([this] {  // ✗ a thread per limiter, forever
+    for (;;) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); tokens_ += 1; }
+  });
+  ```
 - Using the wall clock instead of a monotonic one.
+  ```cpp
+  auto now = std::chrono::system_clock::now();  // ✗ wall clock can jump backwards
+  r.allow(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
+  ```
 
 **Other solutions that are fine**
 - Fixed window, counting requests per whole second: simplest, but allows twice the limit around a boundary (a full window at 0.99 s and again at 1.01 s).
@@ -94,6 +103,9 @@ Test to add:
 **Watch for**
 - A per-client map that only ever grows.
 - `operator[]` on the map: it needs a default constructor and would build a bucket with no rate.
+  ```cpp
+  return buckets_[client].allow(now);  // ✗ default-constructs a bucket with no rate
+  ```
 
 **Other solutions that are fine**
 - An LRU list ordered by last request, evicting from the old end: no full sweep of millions of entries.
@@ -127,6 +139,10 @@ Test to add:
 
 **Watch for**
 - The window edge: a request exactly `window` ms after the oldest must be allowed.
+  ```cpp
+  while (!times_.empty() && times_.front() < now - window_)  // ✗ keeps one exactly window_ old
+    times_.pop_front();
+  ```
 
 **Ask**
 - *A million clients, each allowed 1,000 requests a minute. Bucket or window?* The window stores up to 1,000 times per client, about 8 KB each and 8 GB in total; the bucket needs about 24 bytes per client. Exactness rarely matters enough to pay for that.
@@ -143,6 +159,10 @@ Test to add:
 
 **Watch for**
 - One lock around the whole map: correct, but it serialises every request on every core.
+  ```cpp
+  std::lock_guard lk(m_);  // ✗ every client on every core waits here
+  return limiter_.allow(client, now);
+  ```
 
 **Ask**
 - *Why shard instead of one lock?* One lock serialises every request on every core. N shards, each with its own lock, let threads working on different clients run in parallel.

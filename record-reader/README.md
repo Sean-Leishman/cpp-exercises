@@ -78,7 +78,14 @@ int main() {
 
 **Watch for**
 - Reading the length with `*reinterpret_cast<const uint32_t*>`: unaligned access and a strict-aliasing violation, both undefined behaviour.
+  ```cpp
+  uint32_t len = *reinterpret_cast<const uint32_t*>(log.data() + pos);  // ✗ unaligned, breaks aliasing: UB
+  ```
 - Ignoring byte order.
+  ```cpp
+  uint32_t len;
+  std::memcpy(&len, log.data() + pos, 4);  // ✗ host byte order, not little-endian
+  ```
 
 **Other solutions that are fine**
 - `std::memcpy` into a `uint32_t` plus a byte swap on big-endian machines (`std::endian`, `std::byteswap` in C++23): defined, same single load.
@@ -124,7 +131,14 @@ Tests to add (an empty record, a 5000-byte one, a truncated log, a length of 4 G
 
 **Watch for**
 - Checking `pos + 8 + len <= size`, which can overflow.
+  ```cpp
+  if (pos + 8 + len > log.size()) return std::nullopt;  // ✗ the sum can wrap and pass
+  ```
 - Trusting a garbage length: allocating 4 GB, or reading past the buffer.
+  ```cpp
+  uint32_t len = ReadU32(log, pos);
+  out.emplace_back(log.data() + pos + 8, len);  // ✗ unchecked len: 4 GB, past the end
+  ```
 
 **Ask**
 - *Why the 16 MB limit?* A corrupt length could be 4 billion. Never trust lengths read from disk or the network.
@@ -193,7 +207,14 @@ assert(m.status == Status::Corrupt && m.records.empty() && m.valid_bytes == 0 &&
 
 **Watch for**
 - Crashing, or throwing away the whole log, on a torn tail.
+  ```cpp
+  if (left < 8) throw std::runtime_error("short header");  // ✗ restart fails on a torn tail
+  if (len > left - 8) return {};                           // ✗ drops every good record
+  ```
 - Silently skipping corruption in the middle: someone must look before data is lost.
+  ```cpp
+  if (Crc32(payload) != ReadU32(log, pos + 4)) { pos += 8 + len; continue; }  // ✗ drops it, still reports Clean
+  ```
 
 **Other solutions that are fine**
 - A loop that just breaks at the first short or bad record and returns `valid_bytes`: simpler; telling torn from corrupt is the fuller version.

@@ -50,6 +50,11 @@ int main() {
 
 **Watch for**
 - Not moving past the nested loop when told the inputs are sorted.
+  ```cpp
+  for (const Row& a : left)
+    for (const Row& b : right)      // ✗ O(n×m): ignores that both are sorted
+      if (a.key == b.key) out.push_back({a.key, a.val, b.val});
+  ```
 
 **Other solutions that are fine**
 - Nested loop: O(n×m), correct; then ask "both are sorted: can you do better?"
@@ -84,8 +89,20 @@ assert(mj.back() == (Joined{3, "d", "w"}) && "Join() should end with the pair fo
 
 **Watch for**
 - Advancing both pointers after one match: one pair per run of duplicates instead of every pair.
+  ```cpp
+  else { out.push_back({l[i].key, l[i].val, r[j].val}); ++i; ++j; }  // ✗ pairs rows 1:1, not every combination
+  ```
 - Advancing only one side and rescanning without resetting the other.
+  ```cpp
+  while (j < r.size() && r[j].key == l[i].key)
+    out.push_back({l[i].key, l[i].val, r[j++].val});  // ✗ j not reset for the next duplicate
+  ++i;
+  ```
 - An off-by-one at the end of a run.
+  ```cpp
+  while (i_end + 1 < l.size() && l[i_end + 1].key == k) ++i_end;  // i_end = last row of run
+  for (size_t a = i; a < i_end; ++a)  // ✗ skips the run's last row
+  ```
 
 **Ask**
 - *Two runs of 10,000 equal keys each. How big is the output?* 100 million rows: a join's output can be much bigger than its inputs. That's why databases estimate join sizes before choosing a plan.
@@ -123,6 +140,10 @@ assert(Sorted(HashJoin(rs, ls)).size() == mj.size() && "HashJoin() should give t
 
 **Watch for**
 - Choosing the build side by size but not swapping `left`/`right` back in the output.
+  ```cpp
+  for (const std::string* v : it->second)
+    out.push_back({row.key, *v, row.val});  // ✗ backwards when the table was built on r
+  ```
 
 **Other solutions that are fine**
 - Sort both inputs, then merge join: O(n log n), but output comes out sorted and memory can stay small with an external sort.
@@ -150,6 +171,9 @@ assert(lj.size() == 1 + 6 + 1 && lj[0].key == 1 && !lj[0].right && "LeftMergeJoi
 
 **Watch for**
 - Skipping left rows whose run on the right is empty: that's the inner join again.
+  ```cpp
+  if (j == j_end) { i = i_end; continue; }  // ✗ unmatched left rows vanish
+  ```
 
 **Ask**
 - *Which join does SQL use for a query with WHERE on an indexed column?* Often a nested-loop join using the index: for each row on one side, an index lookup on the other.

@@ -61,8 +61,23 @@ assert(ed.text().empty() && !ed.undo() && "undo() should return false once all e
 
 **Watch for**
 - An erase that doesn't record the erased text, so it can't be undone.
+  ```cpp
+  text_.erase(pos, len);
+  undo_.push_back({false, pos, len});  // ✗ records how much, not what
+  ```
 - Forgetting to clear redo after a new edit.
+  ```cpp
+  void insert(size_t pos, const std::string& s) {
+    text_.insert(pos, s);
+    undo_.push_back({true, pos, s});  // ✗ redo_ never cleared
+  }
+  ```
 - `undo` and `redo` that don't move the edit between the two stacks.
+  ```cpp
+  Edit e = undo_.back();
+  undo_.pop_back();
+  apply(inverse(e));  // ✗ never pushed onto redo_
+  ```
 
 **Other solutions that are fine**
 - Full copy of the text after every edit: simple, but memory grows with document size × edits (what does a 10 MB file cost?).
@@ -106,7 +121,17 @@ Test to add:
 
 **Watch for**
 - Merging without a clear, stated rule for when a merge ends.
+  ```cpp
+  if (last && last->pos + last->s.size() == pos) {
+    last->s += s;  // ✗ never ends: "hello you" is one step
+  ```
 - A merged insert that extends the last step but forgets to clear redo.
+  ```cpp
+  if (last && last->pos + last->s.size() == pos && s != " ") {
+    last->s += s;
+    return;  // ✗ skips redo_.clear()
+  }
+  ```
 
 **Ask**
 - *What should end a merge?* A design choice to state: a space or punctuation, moving the cursor (an insert that isn't right after the last one), a pause in typing (a timestamp on the step), or any other kind of edit. Real editors combine several.
@@ -135,6 +160,9 @@ Test to add:
 
 **Watch for**
 - Storing the whole text per edit without seeing the cost.
+  ```cpp
+  undo_.push_back(text_);  // ✗ copies the whole document per keystroke
+  ```
 - No opinion when asked to choose between designs.
 
 **Other solutions that are fine**

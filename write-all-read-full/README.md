@@ -57,7 +57,16 @@ int main() {
 
 **Watch for**
 - A single `write()` call.
+  ```cpp
+  ssize_t n = write_fn(fd, data.data(), data.size());  // ✗ one call; the rest is dropped
+  if (n < 0) return {errno, std::generic_category()};
+  return {};
+  ```
 - Treating a short write as an error.
+  ```cpp
+  if (n < static_cast<ssize_t>(data.size()))
+    return std::make_error_code(std::errc::io_error);  // ✗ a short write isn't a failure
+  ```
 
 **Ask**
 - *When does `write()` write less than you asked?* Pipes and sockets whose buffer is nearly full, a disk that fills up mid-write, a signal arriving after some bytes were written, very large writes. On a regular local file it rarely happens, which is why the bug survives testing.
@@ -114,8 +123,22 @@ Tests to add:
 
 **Watch for**
 - Retrying every error forever: `EINTR` is the only one to retry here.
+  ```cpp
+  if (n < 0) continue;  // ✗ ENOSPC loops forever
+  ```
 - A read loop that spins on `0` at end of file.
+  ```cpp
+  while (got < want) {
+    ssize_t n = read_fn(fd, out.data() + got, want - got);
+    if (n < 0) { if (errno == EINTR) continue; return {errno, std::generic_category()}; }
+    got += n;  // ✗ n == 0 at end of file: never exits
+  ```
 - Losing `errno` by calling something else before reading it.
+  ```cpp
+  if (n < 0) {
+    std::fprintf(stderr, "write failed\n");  // ✗ may overwrite errno
+    return {errno, std::generic_category()};
+  ```
 
 ### Step 3: an RAII file, and replacing a file durably
 
@@ -166,8 +189,20 @@ Test to add:
 
 **Watch for**
 - Believing `write()` returning means the data is on disk.
+  ```cpp
+  if ((ec = f.Write(data)) || (ec = f.Close())) return ec;  // ✗ no Sync(): still in page cache
+  ::rename(tmp.c_str(), final_path.c_str());
+  ```
 - A copyable `File`: two objects end up closing the same fd.
+  ```cpp
+  ~File() { if (fd_ >= 0) ::close(fd_); }  // copy not deleted
+  File copy = f;  // ✗ compiles; both destructors close fd_
+  ```
 - Skipping the directory `fsync`, so the rename itself may not survive a crash.
+  ```cpp
+  if (::rename(tmp.c_str(), final_path.c_str()) != 0) return {errno, std::generic_category()};
+  return {};  // ✗ directory not fsynced: rename may be lost
+  ```
 
 **Ask**
 - *What does it mean that `write()` returned success?* The data reached the kernel's page cache, not the disk. Durability needs `fsync`.

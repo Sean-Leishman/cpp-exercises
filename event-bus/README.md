@@ -49,6 +49,9 @@ int main() {
 
 **Watch for**
 - A handler that subscribes during `publish`: `push_back` can reallocate the vector the loop is walking.
+  ```cpp
+  for (auto& h : handlers_) h(e);   // ✗ h may subscribe: push_back invalidates the loop
+  ```
 
 **Ask**
 - *A handler subscribes a new handler while `publish` is running. What happens?* `push_back` may reallocate the vector, which invalidates the loop's iterator and moves the `std::function` that's running. Undefined behaviour.
@@ -89,7 +92,15 @@ This test passes even with the use-after-free described below. Build with `-fsan
 
 **Watch for**
 - Erasing from the container inside the loop that walks it.
+  ```cpp
+  for (auto& [id, h] : handlers_)
+    h(e);                           // ✗ h calls unsubscribe: erase invalidates this iterator
+  ```
 - Calling the handler where it sits in the map (`it->second(e)`): a self-unsubscribe destroys the running `std::function` and its captures. Every test passes; AddressSanitizer reports heap-use-after-free.
+  ```cpp
+  auto it = handlers_.find(id);
+  if (it != handlers_.end()) it->second(e);  // ✗ self-unsubscribe frees the function mid-call
+  ```
 - Not knowing what a lambda's captures are or where they live.
 
 **Other solutions that are fine**
@@ -135,7 +146,15 @@ Tests to add:
 
 **Watch for**
 - A raw pointer to the bus inside `Subscription`: it dangles when the bus is destroyed first.
+  ```cpp
+  class Subscription {
+    EventBus* bus_;                 // ✗ dangles if the bus dies first
+    ~Subscription() { bus_->unsubscribe(id_); }
+  ```
 - A move that doesn't empty the source: the moved-from `Subscription` unsubscribes too.
+  ```cpp
+  Subscription(Subscription&& o) noexcept : s_(o.s_), id_(o.id_) {}  // ✗ o still unsubscribes id_
+  ```
 
 **Ask**
 - *A class captures `this` in its handler and stores the `Subscription` as a member. Where should the member go?* Last, so it's destroyed first (members are destroyed in reverse order of declaration) and the handler can't run while the other members are being torn down.
@@ -150,6 +169,10 @@ Tests to add:
 
 **Watch for**
 - Calling handlers while holding a lock.
+  ```cpp
+  std::lock_guard lk(m_);
+  for (auto& [id, h] : handlers_) h(e);  // ✗ a handler re-entering the bus deadlocks
+  ```
 
 **Ask**
 - *Why not just hold the lock while calling the handlers?* A handler that subscribes, unsubscribes or publishes would try to take the same lock: deadlock (or undefined behaviour with a non-recursive mutex). Holding it also serialises every publisher.

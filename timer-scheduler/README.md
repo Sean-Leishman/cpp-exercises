@@ -60,8 +60,18 @@ int main() {
 
 **Watch for**
 - Comparator the wrong way round: `priority_queue` is a max-heap by default, so it needs `std::greater` or a reversed comparator.
+  ```cpp
+  return std::tie(a.due, a.id) < std::tie(b.due, b.id);  // ✗ max-heap: latest timer on top
+  ```
 - No tie-break, so timers with the same due time run in an unspecified order.
+  ```cpp
+  return a.due > b.due;  // ✗ equal due times pop in any order
+  ```
 - Copying the `std::function` out of `top()` (it's const) without noticing it may allocate.
+  ```cpp
+  auto fn = q_.top().fn;  // ✗ const ref: copies, may allocate
+  q_.pop();
+  ```
 
 **Other solutions that are fine**
 - A sorted `std::vector`, inserting at `lower_bound`: O(n) per insert, fine for a few hundred timers.
@@ -107,6 +117,11 @@ Test to add:
 
 **Watch for**
 - Iterating the container while calling callbacks: a callback that cancels the next timer invalidates the loop's iterator.
+  ```cpp
+  auto next = std::next(it);
+  it->second();             // ✗ cancel() of next timer leaves `next` dangling
+  q_.erase(it); it = next;
+  ```
 
 **Other solutions that are fine**
 - A heap plus a set of cancelled ids ("lazy cancel"): O(1) cancel, but cancelled entries use memory until they reach the top.
@@ -156,7 +171,17 @@ Tests to add:
 
 **Watch for**
 - A copyable handle: two copies cancel the same timer twice.
+  ```cpp
+  ~TimerHandle() { cancel(); }  // copy constructor not deleted
+  auto copy = h;                // ✗ compiles: two owners of one timer
+  ```
 - A move assignment that drops the timer the handle already owned without cancelling it.
+  ```cpp
+  TimerHandle& operator=(TimerHandle&& o) noexcept {
+    s_ = std::move(o.s_); id_ = o.id_;  // ✗ old timer never cancelled
+    return *this;
+  }
+  ```
 
 **Other solutions that are fine**
 - A comment saying "cancel your timers in your destructor": the weakest; nothing enforces it.
@@ -182,7 +207,16 @@ In the solution.
 
 **Watch for**
 - Holding the lock while running callbacks: a callback that calls `schedule()` deadlocks.
+  ```cpp
+  std::unique_lock lk(m_);
+  for (auto& fn : s_.take_due(Now())) fn();  // ✗ fn calling schedule_in() deadlocks
+  ```
 - A `std::thread` member declared before what it uses: make it the last member so it starts after them.
+  ```cpp
+  std::thread worker_;  // ✗ runs before m_ and cv_ exist
+  std::mutex m_;
+  std::condition_variable cv_;
+  ```
 
 **Ask**
 - *The worker sleeps until 10:00 and someone schedules a timer for 09:59?* Nothing happens unless `schedule()` notifies the condition variable so the worker recomputes its deadline.
@@ -203,7 +237,15 @@ Tested in [`extra_args.cpp`](extra_args.cpp).
 
 **Watch for**
 - Storing tasks as `std::function`: move-only arguments like `std::unique_ptr` won't compile; use `std::move_only_function<void()>` (C++23).
+  ```cpp
+  std::map<std::pair<Time, Id>, std::function<void()>> q_;  // ✗ rejects move-only captures
+  ```
 - `std::move` instead of `std::forward`, which steals from the caller's named variables.
+  ```cpp
+  return add(due, [f = std::move(f), ... args = std::move(args)](Time) mutable {  // ✗ empties caller's lvalues
+    std::invoke(std::move(f), std::move(args)...);
+  });
+  ```
 
 **Other solutions that are fine**
 - `std::bind_front` (or `std::bind`): no template of your own to write.

@@ -54,8 +54,22 @@ int main() {
 
 **Watch for**
 - `wait()` with no predicate or loop: a spurious wake-up pops from an empty deque.
+  ```cpp
+  std::unique_lock lk(m_);
+  not_empty_.wait(lk);              // ✗ nothing re-checks q_.empty() after waking
+  int v = q_.front();
+  ```
 - Sleeping or spinning instead of a condition variable.
+  ```cpp
+  while (q_.empty())                // ✗ polls instead of sleeping on a condition variable
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  ```
 - Checking `empty()` and popping under two separate lock acquisitions.
+  ```cpp
+  { std::unique_lock lk(m_); not_empty_.wait(lk, [this] { return !q_.empty(); }); }
+  std::lock_guard lk(m_);           // ✗ another consumer may pop in between
+  int v = q_.front();
+  ```
 
 **Other solutions that are fine**
 - `while (q_.empty()) cv.wait(lk);`: the predicate overload written out; same behaviour.
@@ -97,6 +111,11 @@ Test to add:
 
 **Watch for**
 - One condition variable with `notify_one`: it can wake a thread of the wrong kind while the right one keeps waiting.
+  ```cpp
+  cv_.wait(lk, [this] { return q_.size() < cap_; });  // producers and consumers share cv_
+  q_.push_back(v);
+  cv_.notify_one();                 // ✗ may wake another producer, not a consumer
+  ```
 
 **Other solutions that are fine**
 - One condition variable with `notify_all`: correct, but wakes producers and consumers that can't proceed.
@@ -153,8 +172,22 @@ Tests to add:
 
 **Watch for**
 - `notify_one` in `close()`: all but one waiter sleep forever and `join()` hangs.
+  ```cpp
+  void close() {
+    { std::lock_guard lk(m_); closed_ = true; }
+    not_empty_.notify_one();        // ✗ wakes one waiter; the rest hang
+  }
+  ```
 - Setting `closed_` outside the mutex (even as an atomic): a waiter can check the predicate, miss the notify, then sleep forever.
+  ```cpp
+  void close() {
+    closed_ = true;                 // ✗ no lock: a waiter can miss this
+    not_empty_.notify_all();
+  ```
 - `close()` silently dropping queued items.
+  ```cpp
+  { std::lock_guard lk(m_); closed_ = true; q_.clear(); }  // ✗ queued items never reach consumers
+  ```
 
 **Other solutions that are fine**
 - `pop` throws a `QueueClosed` exception: can't be ignored, but heavy-handed for normal shutdown.
@@ -174,6 +207,10 @@ Tests to add:
 
 **Watch for**
 - Returning `nullopt` for both timeout and closed with no way to tell them apart.
+  ```cpp
+  if (!not_empty_.wait_for(lk, d, pred)) return std::nullopt;  // timed out
+  if (q_.empty()) return std::nullopt;  // ✗ closed looks exactly like a timeout
+  ```
 
 **Other solutions that are fine** (many consumers fighting over one lock)
 - Pop many per lock (swap the whole deque out): far fewer lock acquisitions.

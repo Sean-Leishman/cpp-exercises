@@ -52,7 +52,16 @@ int main() {
 
 **Watch for**
 - `name()` returning a `string_view` into a temporary.
+  ```cpp
+  std::string_view name(Id id) const {
+    std::string s = names_.at(id);
+    return s;  // ✗ view of a local, dead on return
+  }
+  ```
 - Narrowing `size()` to `Id` without an explicit cast.
+  ```cpp
+  Id id = names_.size();  // ✗ size_t silently narrowed to uint32_t
+  ```
 
 **Ask**
 - *Why `uint32_t` and not `size_t` for the id?* Either is fine; what matters is the reason. `size_t` matches what containers return, so no cast. `uint32_t` allows about 4 billion symbols and halves the id's size, which matters wherever ids are stored in bulk: `{int64 ts; double price; id; uint32 qty}` is 24 bytes with a `uint32_t` id and 32 with a `size_t` one. With `uint32_t`, cast from `size()` explicitly, ideally with a check that the count stays below the limit.
@@ -87,7 +96,14 @@ Test to add (more strings, so the storage grows, and a lookup from a `std::strin
 
 **Watch for**
 - Views into a `std::vector<std::string>`: growth moves short strings' characters (up to 15 in libstdc++), so the views dangle; ASan reports heap-use-after-free.
+  ```cpp
+  names_.emplace_back(s);                // names_ is a std::vector<std::string>
+  ids_.emplace(names_.back(), id);       // ✗ view dangles when names_ grows
+  ```
 - Building a `std::string` before the lookup, so every hit still allocates.
+  ```cpp
+  auto [it, inserted] = ids_.try_emplace(std::string(s), id);  // ✗ allocates even on a hit
+  ```
 
 **Other solutions that are fine**
 - `std::vector<std::unique_ptr<std::string>>`: the strings themselves never move.
@@ -122,7 +138,16 @@ Test to add (a string bigger than a block, then enough small ones to fill severa
 
 **Watch for**
 - Growing a block by reallocating it, which moves every character the views point at.
+  ```cpp
+  size_t off = arena_.size();  // arena_ is one std::string
+  arena_.append(s);            // ✗ may reallocate, moving every viewed char
+  return std::string_view(arena_).substr(off, s.size());
+  ```
 - A string bigger than a block (the test uses 40,000 characters) with nowhere to go.
+  ```cpp
+  if (used_ + s.size() > kBlock) { blocks_.push_back(std::make_unique<char[]>(kBlock)); used_ = 0; }
+  std::memcpy(blocks_.back().get() + used_, s.data(), s.size());  // ✗ overruns when s.size() > kBlock
+  ```
 
 **Ask**
 - *A million symbols: what does each cost in memory?* A string object (32 bytes), heap storage if longer than 15 characters, a hash node and a deque slot. Packing the characters into big blocks cuts that, but only matters at that scale.
@@ -158,6 +183,10 @@ Test to add:
 
 **Watch for**
 - Inserting after the shared lock is released without checking again.
+  ```cpp
+  std::unique_lock lk(m_);
+  const std::string& stored = names_.emplace_back(s);  // ✗ no second find: duplicate ids
+  ```
 
 **Other solutions that are fine**
 - A plain `std::mutex`: simpler and correct, but every lookup takes turns.
@@ -182,7 +211,14 @@ Not in the solution file.
 
 **Watch for**
 - A `Symbol` that outlives its table dangles.
+  ```cpp
+  Symbol sym = SymbolTable{}.intern("AAPL");  // ✗ table dies at the semicolon
+  sym.name();
+  ```
 - Leaving the table pointer out of the comparison, so symbols from two tables can compare equal.
+  ```cpp
+  bool operator==(const Symbol& o) const { return id_ == o.id_; }  // ✗ ignores table_
+  ```
 
 **Other solutions that are fine**
 - `enum class Symbol : uint32_t {}`: the simplest strong type, 4 bytes, but no `name()` of its own.

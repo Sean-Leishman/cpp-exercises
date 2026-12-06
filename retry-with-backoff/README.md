@@ -53,6 +53,11 @@ int main() {
 
 **Watch for**
 - Returning a bare `false` instead of the last error.
+  ```cpp
+  for (int i = 0; i < attempts; ++i)
+    if (Result r = op()) return r;
+  return false;  // ✗ becomes value 0: a fake success
+  ```
 
 **Ask**
 - *If every attempt fails, what should it return?* The last error, so the caller sees why it failed. Returning a bare `false` loses that.
@@ -103,8 +108,17 @@ for (size_t k = 0; k < slept.size(); ++k)
 
 **Watch for**
 - No cap, so the delay grows to hours or the shift overflows.
+  ```cpp
+  long long exp = b.base.count() << attempt;  // ✗ no min(cap, ...): overflows eventually
+  ```
 - No jitter, so clients that failed together retry together.
+  ```cpp
+  return std::min(cap, ms(base.count() << attempt));  // ✗ every client waits the same
+  ```
 - Calling `std::this_thread::sleep_for` directly, so the tests take minutes.
+  ```cpp
+  std::this_thread::sleep_for(b.delay(i - 1, rng));  // ✗ ignores the passed-in sleep
+  ```
 
 **Ask**
 - *Why the randomness?* Clients that failed at the same moment would otherwise retry at the same moments too, in synchronised waves. Jitter spreads them out. "Full jitter" (uniform between 0 and the backoff) spreads load best.
@@ -137,7 +151,15 @@ assert(!Retry(permanent, b, rng, sleep, now, ms(1'000'000)) && calls == 1 && "Re
 
 **Watch for**
 - Retrying everything forever, including errors that will fail the same way.
+  ```cpp
+  Result r = op();
+  if (r) return r;  // ✗ never checks r.error().retryable
+  ```
 - Sleeping first and checking the deadline afterwards, so the last wait lands past it.
+  ```cpp
+  sleep(wait);
+  if (now() >= deadline) return r;  // ✗ checked after the wait overran
+  ```
 - Never asking whether the operation is safe to repeat.
 
 **Ask**
@@ -171,6 +193,10 @@ assert(std::chrono::steady_clock::now() - start < ms(1000) && "RetryCancellable(
 
 **Watch for**
 - A plain `sleep_for` that blocks shutdown for seconds.
+  ```cpp
+  std::this_thread::sleep_for(b.delay(attempt, rng));  // ✗ a stop can't wake this
+  if (st.stop_requested()) return std::unexpected(Error{false, "cancelled"});
+  ```
 
 ---
 

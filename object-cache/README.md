@@ -52,7 +52,16 @@ int main() {
 
 **Watch for**
 - Returning a reference into the map: it dangles once the entry is removed.
+  ```cpp
+  const std::string& get(const std::string& key, const Loader& load) {
+    auto it = m_.find(key);
+    if (it == m_.end()) it = m_.emplace(key, load(key)).first;
+    return it->second;  // ✗ dangles once the entry is erased
+  ```
 - Returning `V` by value: copies the expensive object on every call.
+  ```cpp
+  std::string get(const std::string& key, const Loader& load) {  // ✗ copies the object every call
+  ```
 
 **Ask**
 - *Why return `shared_ptr<const V>` rather than a `V` or a `V&`?* `V` copies the expensive object every time; `V&` dangles if the cache removes the entry. `shared_ptr` shares one object and keeps it alive while anyone uses it, and `const` lets several threads read it at once without a data race.
@@ -153,8 +162,23 @@ Tests to add (the solution's class is `ConcurrentCache<std::string, std::string>
 
 **Watch for**
 - Holding the lock across the load: correct, but a slow load blocks every key, cached ones included.
+  ```cpp
+  std::lock_guard lk(m_);
+  Ptr v = std::make_shared<const V>(load(k));  // ✗ slow load blocks every other key
+  ```
 - Unlocking while loading with no marker: two threads that miss the same key both load it.
+  ```cpp
+  lk.unlock();                                 // ✗ no marker: the next miss loads too
+  Ptr v = std::make_shared<const V>(load(k));
+  lk.lock();
+  ready_[k] = v;
+  ```
 - A failed load that leaves its marker in place, or never wakes its waiters.
+  ```cpp
+  loading_.emplace(k, promise.get_future().share());
+  lk.unlock();
+  Ptr v = std::make_shared<const V>(load(k));  // ✗ a throw skips erase and set_exception
+  ```
 
 **Other solutions that are fine**
 - A mutex per key: an extra map of mutexes, and you must decide when to delete them.
@@ -176,6 +200,11 @@ Tests to add (the solution's class is `ConcurrentCache<std::string, std::string>
 
 **Watch for**
 - A loader that calls `get()` on its own key waits on its own future forever: a deadlock.
+  ```cpp
+  c.get("x", [&](const std::string& k) {
+    return *c.get(k, load);  // ✗ waits on its own loading marker
+  });
+  ```
 
 **Ask**
 - *Should a failure be cached?* Sometimes: caching "this key doesn't exist" briefly (a negative cache) stops a flood of retries for a missing file.

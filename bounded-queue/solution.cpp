@@ -4,8 +4,10 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -135,6 +137,22 @@ class BoundedQueue {
   std::deque<T> q_;
   const size_t cap_;
   bool closed_ = false;
+};
+
+// ---- Extra: RAII producers -----------------------------------------------------
+// Copies share one shared_ptr whose "deleter" closes the queue (it never deletes it),
+// so the queue closes when the last producer is gone, even if a producer throws.
+class Producer {
+ public:
+  explicit Producer(BoundedQueue<int>& q)
+      : q_(&q), closer_(&q, [](BoundedQueue<int>* p) { p->close(); }) {}
+  bool push(int v) const {
+    return q_->push(v);
+  }
+
+ private:
+  BoundedQueue<int>* q_;
+  std::shared_ptr<BoundedQueue<int>> closer_;
 };
 
 int main() {
@@ -287,6 +305,58 @@ int main() {
       waiting.join();
       assert(full.pop() == 1 && !full.pop() &&
              "pop() should deliver items queued before close(), then nullopt");
+    }
+  }
+  // ---- Extra: RAII producers close the queue ----
+  {
+    using Queue = BoundedQueue<int>;  // your Queue
+    {
+      Queue q(4);
+      std::atomic<long> sum{0};
+      std::vector<std::thread> cons;
+      for (int c = 0; c < 2; ++c) {
+        cons.emplace_back([&] {
+          while (auto v = q.pop()) {
+            sum += *v;
+          }
+        });
+      }
+      {
+        Producer p(q);
+        std::vector<std::thread> prod;
+        for (int i = 0; i < 3; ++i) {
+          // each thread owns a copy of the producer
+          prod.emplace_back([p] {
+            for (int k = 1; k <= 100; ++k) {
+              p.push(k);
+            }
+          });
+        }
+        for (auto& t : prod) {
+          t.join();
+        }
+      }
+      // the last Producer is gone, so the queue has closed itself and consumers finish
+      for (auto& t : cons) {
+        t.join();
+      }
+      assert(sum == 3 * 5050 && "the queue should close once every Producer is destroyed");
+    }
+    {
+      Queue q(4);
+      std::thread consumer([&] {
+        while (q.pop()) {
+        }
+      });
+      try {
+        Producer p(q);
+        p.push(1);
+        throw std::runtime_error("producer failed");
+      } catch (const std::runtime_error&) {
+      }
+      // would hang here if the throw had left the queue open
+      consumer.join();
+      assert(!q.push(2) && "a Producer destroyed by an exception should still close the queue");
     }
   }
   // ---- Extra: pop with a timeout ----

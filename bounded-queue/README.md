@@ -7,6 +7,7 @@ Concurrency: condition variables, a full queue, clean shutdown. About 25 minutes
 | 1 | Thread-safe `push`; `pop` waits for an item | 0–8 |
 | 2 | A capacity: `push` waits while full | 8–14 |
 | 3 | `close()`: wake everyone, drain what's left, then report "closed" | 14–22 |
+| Extra | Close automatically when the last producer is gone (RAII) | spare time |
 | Extra | `pop` with a timeout; many consumers | spare time |
 
 Build and run: `clang++ -std=c++20 -pthread starter.cpp && ./a.out`. No output means every `assert` passed.
@@ -333,6 +334,113 @@ Tests to add:
 
 ---
 
+## Extra — Close the queue automatically (RAII)
+
+**Send:**
+
+> Every producer has to remember to call `close()`, and if a producer thread throws, nobody does and the consumers wait forever. Add a `Producer` handle that threads push through, so the queue closes itself when the last `Producer` is gone.
+
+Expected shape: `Producer(Queue&)`, copyable, with `bool push(int) const`.
+
+Tests to add:
+
+```cpp
+#include <memory>
+#include <stdexcept>
+
+{
+  {
+    Queue q(4);
+    std::atomic<long> sum{0};
+    std::vector<std::thread> cons;
+    for (int c = 0; c < 2; ++c) {
+      cons.emplace_back([&] {
+        while (auto v = q.pop()) {
+          sum += *v;
+        }
+      });
+    }
+    {
+      Producer p(q);
+      std::vector<std::thread> prod;
+      for (int i = 0; i < 3; ++i) {
+        // each thread owns a copy of the producer
+        prod.emplace_back([p] {
+          for (int k = 1; k <= 100; ++k) {
+            p.push(k);
+          }
+        });
+      }
+      for (auto& t : prod) {
+        t.join();
+      }
+    }
+    // the last Producer is gone, so the queue has closed itself and consumers finish
+    for (auto& t : cons) {
+      t.join();
+    }
+    assert(sum == 3 * 5050 && "the queue should close once every Producer is destroyed");
+  }
+  {
+    Queue q(4);
+    std::thread consumer([&] {
+      while (q.pop()) {
+      }
+    });
+    try {
+      Producer p(q);
+      p.push(1);
+      throw std::runtime_error("producer failed");
+    } catch (const std::runtime_error&) {
+    }
+    // would hang here if the throw had left the queue open
+    consumer.join();
+    assert(!q.push(2) && "a Producer destroyed by an exception should still close the queue");
+  }
+}
+```
+
+If a test hangs on `join()`, the queue never closed.
+
+<details>
+<summary><b>Helping:</b> hints, what to watch for, other solutions, questions</summary>
+
+**If stuck** (smallest nudge first)
+1. What runs automatically when the last copy of something goes away?
+2. The destructor of the last copy: so the copies need a shared count.
+3. A `std::shared_ptr` already counts copies; give it a deleter that calls `close()` instead of `delete`.
+
+**Watch for**
+- A `shared_ptr` to the queue with the default deleter: the last copy deletes a queue it doesn't own.
+  ```cpp
+  closer_(&q)  // ✗ default deleter: deletes the caller's queue
+  ```
+- Closing in every `Producer`'s destructor, not just the last one: the first copy to go closes the queue for everyone.
+  ```cpp
+  ~Producer() {
+    q_->close();  // ✗ the other producers can no longer push
+  }
+  ```
+- A hand-written count that isn't thread-safe: copies are made and destroyed on different threads.
+  ```cpp
+  ~Producer() {
+    if (--*count_ == 0) {  // ✗ plain int: two threads can both see 1
+  ```
+
+**Other solutions that are fine**
+- A producer count inside the queue (`add_producer()` / `remove_producer()` under the mutex), closing when it hits zero: more code, but no `shared_ptr` trick.
+- `std::atomic<int>` shared by the copies, with the copy constructor and destructor written by hand: the rule of five in miniature.
+- A scope guard that calls `close()` at the end of each producer thread: simpler, but every thread must remember to create it.
+
+**Ask**
+- **What must outlive every `Producer`?**<br>The queue: the handles hold a plain pointer to it. Who owns the queue, and how do you make sure it lives long enough?
+- **Why does the exception test pass?**<br>Unwinding runs the `Producer`'s destructor like any other scope exit, and that's the last copy, so the queue closes.
+- **Where else is this pattern used?**<br>Go channels close when the sender closes them; Rust's `mpsc` channel ends when every `Sender` is dropped.
+
+</details>
+
+---
+
 ## Extra — `pop` with a timeout; many consumers
 
 Test to add:
@@ -388,4 +496,5 @@ Test to add:
 - **Step 1:** mutex + one condition variable; `wait` with a "not empty" predicate.
 - **Step 2:** a second condition variable, `not_full_`; each side notifies the other.
 - **Step 3:** `closed_` set under the mutex, checked by both predicates, `notify_all` on both in `close()`.
+- **Extra (RAII):** a `Producer` holding a `shared_ptr` whose deleter calls `close()`; copies share the count, the last one closes the queue.
 - **Extra:** `pop_for` using `wait_for`, telling timeout apart from closed.

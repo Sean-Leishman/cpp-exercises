@@ -103,6 +103,12 @@ int main() {
   int v = q_.front();
   ```
 
+- Popping from the front of a `std::vector`: correct, but every pop shifts all the remaining items.
+  ```cpp
+  int v = q_.front();
+  q_.erase(q_.begin());  // ✗ O(n) per pop: use a deque or a ring buffer
+  ```
+
 **Other solutions that are fine**
 - `while (q_.empty()) cv.wait(lk);`: the predicate overload written out; same behaviour.
 - Notifying while still holding the lock: correct, slightly slower.
@@ -110,6 +116,7 @@ int main() {
 **Ask**
 - **Why does `wait()` take a predicate?**<br>Spurious wake-ups, another consumer taking the item first, and a notify sent before this thread started waiting. The predicate is re-checked under the lock.
 - **Why does `wait()` need the lock?**<br>It releases the mutex and sleeps atomically, so a push can't slip in between the check and the sleep and lose its notify.
+- **Why a `std::deque` and not a `std::vector`?**<br>A queue pops from the front: `vector::erase(begin())` shifts every element, O(n) per pop, while `deque::pop_front()` is O(1). A ring buffer over a fixed-size vector (head and tail indices) is also fine, and suits the bounded version in step 2.
 
 </details>
 
